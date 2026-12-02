@@ -105,12 +105,22 @@ def test_valid_lead_returns_complete_ps_response_and_persists_everything(client,
                                " WHERE lead_id = %s", (lead_id,))  # fmt: skip
     assert len(deliveries) == 1
     delivery_id, status, event_type, payload = deliveries[0]
-    assert (status, event_type) == ("PENDING", "lead.qualified")
+    assert event_type == "lead.qualified"
     assert payload["event_id"] == str(delivery_id) and payload["schema_version"] == "1.0"
     assert payload["lead"]["lead_id"] == lead_id and payload["lead"]["status"] == "AUTO_QUALIFIED"
+    # M12/PC-02: the API made attempt #1 after the response. No destination is configured in
+    # this test, so the delivery failed terminally (not retryable); the lead status is untouched.
+    assert status == "FAILED"
     jobs = query(db_url, "SELECT job_type, status FROM app.job_queue WHERE delivery_id = %s",
                  (delivery_id,))  # fmt: skip
-    assert jobs == [("DELIVER_WEBHOOK", "QUEUED")]
+    assert jobs == [("DELIVER_WEBHOOK", "FAILED")]
+    assert query(
+        db_url,
+        "SELECT attempt_no, error_code FROM app.webhook_attempts WHERE delivery_id = %s",
+        (delivery_id,),
+    ) == [(1, "WEBHOOK_NOT_CONFIGURED")]
+    assert query(db_url, "SELECT lead_status, webhook_status FROM app.leads WHERE id = %s",
+                 (lead_id,)) == [("AUTO_QUALIFIED", "FAILED")]  # fmt: skip
     assert query(db_url, "SELECT j.status FROM app.job_queue j JOIN app.submissions s"
                          " ON s.id = j.submission_id WHERE s.lead_id = %s", (lead_id,)) == [
         ("SUCCEEDED",)
@@ -120,7 +130,7 @@ def test_valid_lead_returns_complete_ps_response_and_persists_everything(client,
                                           " WHERE lead_id = %s ORDER BY id", (lead_id,))]  # fmt: skip
     assert events == [
         "SUBMISSION_RECEIVED", "EXTRACTION_COMPLETED", "ENRICHMENT_COMPLETED", "LEAD_ROUTED",
-        "WEBHOOK_DELIVERY_CREATED",
+        "WEBHOOK_DELIVERY_CREATED", "WEBHOOK_ATTEMPT",
     ]  # fmt: skip
 
 

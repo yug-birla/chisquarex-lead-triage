@@ -210,6 +210,16 @@ def build_timeline(trace: dict[str, Any]) -> list[dict[str, Any]]:
                     detail,
                 )
             )
+        if delivery["attempts"] and delivery["status"] == "PENDING":
+            items.append(
+                _item(
+                    delivery["next_attempt_at"],
+                    "webhook",
+                    "pending",
+                    "Webhook retry scheduled",
+                    "Not delivered yet; another attempt is queued.",
+                )
+            )
 
     for review in trace["review_versions"]:
         changed = [c["field"] for c in review["changes"] or []]

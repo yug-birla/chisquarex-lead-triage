@@ -17,6 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from app.api.errors import ApiError
 from app.domain.intake import IntakeValidationError, validate_intake
@@ -134,8 +135,9 @@ async def ingest(request: Request) -> JSONResponse:
                 "SERVICE_UNAVAILABLE", "Lead storage is temporarily unavailable.", 503
             ) from exc
 
+        delivery_id = None
         if intake.pipeline_run_id is not None:
-            await _run_pipeline(services, intake, settings.llm_sync_budget_s)
+            delivery_id = await _run_pipeline(services, intake, settings.llm_sync_budget_s)
         elif intake.lead_processing_status not in ("COMPLETED", "FAILED"):
             await _wait_for_canonical(services, intake.lead_id, settings.duplicate_wait_s)
 
@@ -155,7 +157,27 @@ async def ingest(request: Request) -> JSONResponse:
         status_code = 200
     else:
         status_code = 201
-    return JSONResponse(body, status_code=status_code)
+    # PC-02: the delivery and its job were committed by finalize; attempt #1 runs right after
+    # the response through the normal lease, so the reported webhook_status stays PENDING.
+    background = (
+        BackgroundTask(first_webhook_attempt, services, delivery_id) if delivery_id else None
+    )
+    return JSONResponse(body, status_code=status_code, background=background)
+
+
+async def first_webhook_attempt(services: PipelineServices, delivery_id) -> None:
+    """Claim the committed DELIVER_WEBHOOK job and make attempt #1 in this process (PC-02).
+
+    If the job is already leased elsewhere nothing happens. If this process dies mid-attempt
+    the lease expires and the worker resumes the job. Never raises.
+    """
+    try:
+        result = await services.webhooks.run_now(delivery_id, services.owner)
+    except Exception:
+        logger.exception("first webhook attempt could not run; the worker will deliver it")
+        result = None
+    if result in ("RETRY_SCHEDULED", None):
+        services.dispatcher.request_in_background("webhook_retry")
 
 
 def _parse(raw: bytes):
@@ -182,13 +204,15 @@ def _enforce_rate_limits(services: PipelineServices, request: Request) -> None:
             )
 
 
-async def _run_pipeline(services: PipelineServices, intake, budget_s: float) -> None:
+async def _run_pipeline(services: PipelineServices, intake, budget_s: float):
+    """Run the lead job inline; returns the webhook delivery ID it created, if any."""
     attempt = 1  # the API's inline run is the job's first attempt (insert_claimed_job)
     try:
         async with lease_heartbeat(services.db, intake.job_id, services.owner, attempt=attempt):
-            await services.orchestrator.run(intake.pipeline_run_id, llm_budget_s=budget_s)
+            result = await services.orchestrator.run(intake.pipeline_run_id, llm_budget_s=budget_s)
         async with services.db.connection() as conn:
             await complete_job(conn, intake.job_id, services.owner, attempt=attempt)
+        return result.delivery_id
     except Exception as exc:
         # The submission is already persisted: never drop it. Hand the job to the worker
         # (or, when attempts are exhausted, route the lead to human review).
@@ -204,6 +228,7 @@ async def _run_pipeline(services: PipelineServices, intake, budget_s: float) -> 
             new_status = None
         if new_status == "QUEUED":
             services.dispatcher.request_in_background("lead_retry")
+        return None
 
 
 async def _wait_for_canonical(services: PipelineServices, lead_id, timeout_s: float) -> None:

@@ -107,7 +107,9 @@ def test_overview_counts_match_persisted_data(client, seeded):
         "processing": 0, "processing_failed": 0, "duplicate_submissions": 1,
     }  # fmt: skip
     assert body["by_source"] == {"email": 2, "form": 1, "dm": 2, "transcript": 1}
-    assert body["webhook"]["pending"] == 1  # the AUTO_QUALIFIED lead's delivery
+    # The AUTO_QUALIFIED lead's delivery: attempted once by the API (PC-02) and FAILED because
+    # no destination is configured in this database. Never reported as delivered.
+    assert body["webhook"] == {"pending": 0, "delivered": 0, "failed": 1}
     assert len(body["recent_leads"]) == 6
     assert body["recent_leads"][0]["lead_id"] == seeded["ids"][FORMULA]  # newest first
 
@@ -142,7 +144,8 @@ def test_list_defaults_newest_first_with_pagination_metadata(client, seeded):
         ({"intent": "SALES"}, [FORMULA, GMAIL, ACME]),
         ({"intent": "SALES", "source": "email"}, [FORMULA, ACME]),
         ({"processing_status": "COMPLETED"}, [FORMULA, NOVA, SUPPORT, SPAM, GMAIL, ACME]),
-        ({"webhook_status": "PENDING"}, [ACME]),
+        ({"webhook_status": "FAILED"}, [ACME]),
+        ({"webhook_status": "PENDING"}, []),
         ({"q": "ACME LOGISTICS"}, [ACME]),  # company name, case-insensitive
         ({"q": "rahul99"}, [GMAIL]),
         ({"q": "priya"}, [NOVA]),
@@ -221,7 +224,9 @@ def test_lead_detail(client, seeded):
         and body["processing"]["run_status"] == "COMPLETED"
     )
     assert body["processing"]["extraction_outcome"] == "VALID"
-    assert body["latest_delivery"]["status"] == "PENDING"
+    assert body["latest_delivery"]["status"] == "FAILED"
+    assert body["latest_delivery"]["last_error_code"] == "WEBHOOK_NOT_CONFIGURED"
+    assert body["latest_delivery"]["attempt_count"] == 1
     assert any(r["rule"] == "T3_CONFIDENCE" for r in body["routing_rules"])
 
 
@@ -242,16 +247,16 @@ def test_trace_timeline_is_chronological_and_grounded(client, seeded):
     stages = [item["stage"] for item in timeline]
     assert stages[:9] == ["intake", "dedup", "run", "llm", "validation", "enrichment",
                           "enrichment", "triage", "persist"]  # fmt: skip
-    # Duplicate submission and the queued (not attempted) webhook come later.
-    assert stages[-3:] == ["webhook", "intake", "dedup"] or stages[-3:] == [
-        "intake",
-        "dedup",
-        "webhook",
-    ]
+    # The webhook delivery and its attempt, and the duplicate submission, come later.
+    assert stages.count("webhook") == 2 and stages[-2:] in (
+        ["intake", "dedup"],
+        ["webhook", "webhook"],
+    )
     times = [item["at"] for item in timeline if item["at"]]
     assert times == sorted(times)
-    webhook = next(i for i in timeline if i["stage"] == "webhook")
-    assert webhook["status"] == "pending"  # queued, never claimed as delivered
+    created, attempt = [i for i in timeline if i["stage"] == "webhook"]
+    assert created["status"] == "completed"
+    assert attempt["status"] == "failed"  # never presented as delivered
     llm = next(i for i in timeline if i["stage"] == "llm")
     assert (
         llm["provider"] == "gemini"

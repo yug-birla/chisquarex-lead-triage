@@ -43,3 +43,15 @@ class SlidingWindowLimiter:
             return False, max(0.0, hits[0] + self.window_s - now)
         hits.append(now)
         return True, 0.0
+
+    def blocked(self, key: str) -> tuple[bool, float]:
+        """Whether ``key`` is at its limit, without recording a hit. Returns (blocked, retry)."""
+        now = self._clock()
+        hits = self._hits.get(key)
+        if not hits:
+            return False, 0.0
+        while hits and hits[0] <= now - self.window_s:
+            hits.popleft()
+        if len(hits) >= self.limit:
+            return True, max(0.0, hits[0] + self.window_s - now)
+        return False, 0.0

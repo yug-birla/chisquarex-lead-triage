@@ -30,7 +30,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.jobs.handlers import BatchRowJobHandler, JobHandler, LeadJobHandler
+from app.jobs.handlers import (
+    JOB_SETTLED,
+    JOB_STALE,
+    BatchRowJobHandler,
+    JobHandler,
+    LeadJobHandler,
+    WebhookJobHandler,
+)
 from app.jobs.queue import (
     HEARTBEAT_SECONDS,
     LEAD_JOB_TYPES,
@@ -282,9 +289,18 @@ class Worker:
                 self.db, job.id, self.owner, self.config.job_heartbeat_s,
                 attempt=job.attempt_count, lease_seconds=self.config.lease_seconds,
             ):  # fmt: skip
-                await handler.run(job)
-            async with self.db.connection() as conn:
-                completed = await complete_job(conn, job.id, self.owner, attempt=job.attempt_count)
+                outcome = await handler.run(job)
+            if outcome == JOB_STALE:
+                self.report.stale += 1
+                logger.warning("job result discarded: lease was taken over", extra=log_extra)
+                return
+            if outcome == JOB_SETTLED:  # the handler settled the job in its own transaction
+                completed = True
+            else:
+                async with self.db.connection() as conn:
+                    completed = await complete_job(
+                        conn, job.id, self.owner, attempt=job.attempt_count
+                    )
             if completed:
                 self.report.succeeded += 1
                 logger.info("job succeeded", extra=log_extra)
@@ -354,7 +370,10 @@ def _install_signal_handlers(worker: Worker) -> None:
 async def main_async(max_runtime_s: float | None) -> int:
     from app.config import Settings
     from app.observability.logging import configure_logging
-    from app.orchestration.services import build_production_orchestrator
+    from app.orchestration.services import (
+        build_production_orchestrator,
+        build_webhook_service,
+    )
 
     settings = Settings(app_role="worker")
     configure_logging(settings.log_level)
@@ -373,11 +392,14 @@ async def main_async(max_runtime_s: float | None) -> int:
     )
     await db.open()
     orchestrator, closers = build_production_orchestrator(settings, db)
+    webhook_service, close_webhooks = build_webhook_service(db)
+    closers.append(close_webhooks)
     worker = Worker(
         db,
         [
             LeadJobHandler(db, orchestrator, budget_s=settings.llm_worker_budget_s),
             BatchRowJobHandler(db, orchestrator, budget_s=settings.llm_worker_budget_s),
+            WebhookJobHandler(webhook_service),
         ],
         config=WorkerConfig.from_settings(settings, max_runtime_s=max_runtime_s),
         runner_ref=os.environ.get("GITHUB_RUN_ID"),

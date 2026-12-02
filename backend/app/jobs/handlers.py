@@ -301,3 +301,36 @@ class BatchRowJobHandler:
              "attempt": job.attempt_count},
             error_code="LEASE_EXPIRED", error_message=message,
         )  # fmt: skip
+
+
+# ------------------------------------------------------------------------------ webhooks
+
+# Returned by ``run`` when the handler already moved the job to its final state inside its own
+# fenced transaction (the worker must not complete it again).
+JOB_SETTLED = "SETTLED"
+JOB_STALE = "STALE"
+
+
+class WebhookJobHandler:
+    """DELIVER_WEBHOOK: one delivery attempt through the shared delivery service (AD-11).
+
+    The service records the attempt and transitions delivery, lead ``webhook_status`` and job
+    in one fenced transaction, so this handler only translates its result for the worker.
+    """
+
+    job_types = ("DELIVER_WEBHOOK",)
+
+    def __init__(self, service) -> None:
+        self._service = service
+
+    async def run(self, job: ClaimedJob) -> str:
+        result = await self._service.execute(job, job.locked_by)
+        return JOB_STALE if result == "STALE" else JOB_SETTLED
+
+    async def on_error(
+        self, conn: AsyncConnection, job: ClaimedJob, owner: str, exc: BaseException
+    ) -> str | None:
+        return await self._service.handle_error(conn, job, owner, exc)
+
+    async def on_exhausted(self, conn: AsyncConnection, job: ClaimedJob) -> None:
+        await self._service.handle_exhausted(conn, job)

@@ -243,6 +243,77 @@ async def release_for_retry(
     return row[0] if row else None
 
 
+async def claim_job_by_id(
+    conn: AsyncConnection, job_id: Any, owner: str, lease_seconds: int = LEASE_SECONDS
+) -> ClaimedJob | None:
+    """Lease one specific due job (PC-02: the API claims the webhook job it just committed).
+
+    Same eligibility and attempt accounting as :func:`claim_jobs`. The row lock makes this race
+    safely with a worker: whoever updates first wins, the other re-checks the WHERE clause after
+    the lock is released and gets nothing.
+    """
+    cur = conn.cursor(row_factory=class_row(ClaimedJob))
+    await cur.execute(
+        "UPDATE app.job_queue j SET status = 'RUNNING', locked_by = %(owner)s,"  # noqa: S608 - only module constants are interpolated
+        " locked_at = now(), lease_expires_at = now() + make_interval(secs => %(lease)s),"
+        " attempt_count = j.attempt_count + 1"
+        " WHERE j.id = %(id)s AND ((j.status = 'QUEUED' AND j.available_at <= now())"
+        "   OR (j.status = 'RUNNING' AND j.lease_expires_at < now()"
+        "       AND j.attempt_count < j.max_attempts))"
+        f" RETURNING {_JOB_COLUMNS}",
+        {"id": job_id, "owner": owner, "lease": lease_seconds},
+    )
+    return await cur.fetchone()
+
+
+async def lock_owned_job(
+    conn: AsyncConnection, job_id: Any, owner: str, *, attempt: int | None
+) -> bool:
+    """Inside a transaction: row-lock the job if (and only if) we still own this attempt.
+
+    Lets a handler write its outcome and the job transition atomically, with the fencing
+    guarantee that a stale owner changes nothing.
+    """
+    cur = await conn.execute(
+        f"SELECT 1 FROM app.job_queue j WHERE{_OWNED} FOR UPDATE",  # noqa: S608 - only module constants are interpolated
+        {"id": job_id, "owner": owner, "attempt": attempt},
+    )
+    return await cur.fetchone() is not None
+
+
+async def reschedule_job(
+    conn: AsyncConnection,
+    job_id: Any,
+    owner: str,
+    *,
+    attempt: int | None,
+    delay_s: float,
+    error: str,
+) -> bool:
+    """Return an owned job to the queue after an explicit delay (webhook schedule/Retry-After)."""
+    cur = await conn.execute(
+        "UPDATE app.job_queue j SET status = 'QUEUED',"  # noqa: S608 - only module constants are interpolated
+        " available_at = now() + make_interval(secs => %(delay)s),"
+        " locked_by = NULL, locked_at = NULL, lease_expires_at = NULL,"
+        f" last_error = left(%(error)s, 500) WHERE{_OWNED}",
+        {"delay": float(delay_s), "error": error, "id": job_id, "owner": owner,
+         "attempt": attempt},
+    )  # fmt: skip
+    return cur.rowcount == 1
+
+
+async def fail_job(
+    conn: AsyncConnection, job_id: Any, owner: str, *, attempt: int | None, error: str
+) -> bool:
+    """Terminally fail an owned job (no retry)."""
+    cur = await conn.execute(
+        "UPDATE app.job_queue j SET status = 'FAILED', locked_by = NULL, locked_at = NULL,"  # noqa: S608 - only module constants are interpolated
+        f" lease_expires_at = NULL, last_error = left(%(error)s, 500) WHERE{_OWNED}",
+        {"error": error, "id": job_id, "owner": owner, "attempt": attempt},
+    )
+    return cur.rowcount == 1
+
+
 @contextlib.asynccontextmanager
 async def lease_heartbeat(
     db: Database,

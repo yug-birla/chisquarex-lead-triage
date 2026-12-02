@@ -68,6 +68,10 @@ class Settings(BaseSettings):
 
     # Webhook configuration mutation (AD-29).
     operator_secret: SecretStr | None = None
+    webhook_settings_per_minute: int = 5  # PUT /api/settings/webhook per IP (plan §5.6)
+    operator_secret_failures_per_window: int = 5  # failed secret checks per IP...
+    operator_secret_window_s: int = 900  # ...per 15 minutes, then 429
+    webhook_retry_per_minute: int = 10  # POST /api/leads/{id}/webhook/retry per IP
 
     # Worker dispatch (PC-03: fine-grained PAT, Actions: write only).
     github_dispatch_token: SecretStr | None = None
