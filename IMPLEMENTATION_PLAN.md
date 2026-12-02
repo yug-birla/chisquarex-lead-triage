@@ -857,3 +857,18 @@ Still open: **deployment gates DG-1 to DG-5** (§14.2), which have to be checked
 **Execution instructions:** start at M0. Run the Render gate alongside development. Every milestone needs working code, automated tests, passing checks, incremental Git commits and a short report. **Local Git commits only; no GitHub push until the owner authorizes it.**
 
 **Blueprint amendment:** AD-19 and blueprint §5.1 and §18 were updated for PC-01. AD-01 to AD-18, AD-20 to AD-30 and PD-01 are unchanged.
+
+---
+
+## 23. Milestone status (updated as milestones complete; evidence required)
+
+| Milestone | Status | Evidence |
+|---|---|---|
+| M0 Bootstrap | **Done** | `187aed1`, `e4556f0`, `65743c9`. CI green on GitHub (run 46912193263). |
+| M1 Walking skeleton | **Code done; deployment blocked on DG-1/DG-2/DG-3** | `7f01097`, `f67e53f`, `015131e`, `56c7636`. 193 backend tests on Python 3.12. Docker image smoke-tested locally: health and ready 200, migrations applied on start, 45 MiB RSS, non-root. Frontend banner tests pass. Not yet deployed. |
+| M2 Schema | **Done** (local Postgres 16 + CI) | `1de560e`. The Supabase role/pooler check is part of DG-2. |
+| M3 Triage | **Done** | `ecd8234`. 29 tests. |
+| M4 Extraction schema | **Done** | `6dbc2ca`. |
+| M5 LLM gateway | **Code done; live verification pending DG-5 (keys)** | `12792d3`. Adapter and gateway unit tests pass; `tests/live/test_live_llm.py` is skipped until keys are configured. |
+| M6 Secure HTTP + enrichment | **Done** | `7bc5134`. 71 unit tests. 6 live DNS/HTTP tests passed locally on 2026-12-02 (MX, null MX, NXDOMAIN, example.com title, public name resolving to 127.0.0.1 blocked, dead domain degrades). |
+| M7–M15 | Not started | – |
