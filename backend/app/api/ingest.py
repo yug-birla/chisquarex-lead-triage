@@ -20,12 +20,11 @@ from pydantic import BaseModel, Field
 
 from app.api.errors import ApiError
 from app.domain.intake import IntakeValidationError, validate_intake
-from app.jobs.queue import complete_job, lease_heartbeat, release_for_retry
-from app.observability.audit import write_audit
+from app.jobs.handlers import record_lead_job_failure
+from app.jobs.queue import complete_job, lease_heartbeat
 from app.observability.context import current_request_id
 from app.orchestration.intake import accept_submission
 from app.orchestration.lead_view import load_lead_result
-from app.orchestration.pipeline import mark_unrecoverable
 from app.orchestration.services import PipelineServices
 
 router = APIRouter(prefix="/api", tags=["ingestion"])
@@ -184,41 +183,27 @@ def _enforce_rate_limits(services: PipelineServices, request: Request) -> None:
 
 
 async def _run_pipeline(services: PipelineServices, intake, budget_s: float) -> None:
+    attempt = 1  # the API's inline run is the job's first attempt (insert_claimed_job)
     try:
-        async with lease_heartbeat(services.db, intake.job_id, services.owner):
+        async with lease_heartbeat(services.db, intake.job_id, services.owner, attempt=attempt):
             await services.orchestrator.run(intake.pipeline_run_id, llm_budget_s=budget_s)
         async with services.db.connection() as conn:
-            await complete_job(conn, intake.job_id, services.owner)
+            await complete_job(conn, intake.job_id, services.owner, attempt=attempt)
     except Exception as exc:
         # The submission is already persisted: never drop it. Hand the job to the worker
         # (or, when attempts are exhausted, route the lead to human review).
         logger.exception("pipeline failed", extra={"lead_id": str(intake.lead_id)})
         try:
             async with services.db.connection() as conn, conn.transaction():
-                new_status = await release_for_retry(
-                    conn, intake.job_id, services.owner, f"{type(exc).__name__}: {exc}"
-                )
-                await conn.execute(
-                    "UPDATE app.pipeline_runs SET error_code = 'PIPELINE_ERROR',"
-                    " error_message = left(%s, 500) WHERE id = %s",
-                    (type(exc).__name__, intake.pipeline_run_id),
-                )
-                await write_audit(
-                    conn,
-                    "PIPELINE_ERROR",
-                    entity_type="pipeline_run",
-                    entity_id=intake.pipeline_run_id,
-                    lead_id=intake.lead_id,
-                    pipeline_run_id=intake.pipeline_run_id,
-                    outcome="RETRY_SCHEDULED" if new_status == "QUEUED" else "FAILED",
-                    metadata={"error_type": type(exc).__name__},
-                )
-                if new_status == "FAILED":
-                    await mark_unrecoverable(
-                        conn, intake.lead_id, intake.pipeline_run_id, type(exc).__name__
-                    )
+                new_status = await record_lead_job_failure(
+                    conn, job_id=intake.job_id, owner=services.owner, attempt=attempt,
+                    lead_id=intake.lead_id, pipeline_run_id=intake.pipeline_run_id, exc=exc,
+                )  # fmt: skip
         except Exception:
             logger.exception("could not record pipeline failure; lease expiry will recover it")
+            new_status = None
+        if new_status == "QUEUED":
+            services.dispatcher.request_in_background("lead_retry")
 
 
 async def _wait_for_canonical(services: PipelineServices, lead_id, timeout_s: float) -> None:

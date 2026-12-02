@@ -16,6 +16,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.persistence.dburl import validate_database_url
 
 AppEnv = Literal["dev", "test", "prod"]
+AppRole = Literal["api", "worker"]
 DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 MIN_OPERATOR_SECRET_CHARS = 32
 # Repo-root .env for local development; absent (and ignored) in containers and CI.
@@ -32,6 +33,8 @@ class Settings(BaseSettings):
     )
 
     app_env: AppEnv = "dev"
+    # The worker shares this schema but needs neither the operator secret nor CORS.
+    app_role: AppRole = "api"
     log_level: str = "INFO"
     frontend_origin: str = "http://localhost:5173"
 
@@ -71,6 +74,30 @@ class Settings(BaseSettings):
     github_owner: str | None = None
     github_repo: str | None = None
     github_workflow_file: str = "queue-worker.yml"
+    # None = on in prod only, so local runs never call GitHub unless explicitly enabled.
+    worker_dispatch_enabled: bool | None = None
+    worker_dispatch_debounce_s: int = 15
+
+    # Queue worker (plan §5.3, §5.4).
+    worker_lead_concurrency: int = 4
+    worker_webhook_concurrency: int = 3
+    worker_max_runtime_s: float = 600.0
+    worker_drain_reserve_s: float = 90.0  # stop claiming this long before the budget ends
+    worker_idle_exit_s: float = 20.0
+    worker_due_horizon_s: float = 60.0
+    worker_poll_interval_s: float = 2.0
+    worker_heartbeat_s: float = 30.0
+
+    @property
+    def worker_dispatch_active(self) -> bool:
+        enabled = (
+            self.worker_dispatch_enabled
+            if self.worker_dispatch_enabled is not None
+            else self.app_env == "prod"
+        )
+        return bool(
+            enabled and self.github_dispatch_token and self.github_owner and self.github_repo
+        )
 
     # Enrichment DNS: empty = system resolvers; e.g. "1.1.1.1,8.8.8.8" to pin public resolvers.
     dns_nameservers: str = ""
@@ -94,11 +121,16 @@ class Settings(BaseSettings):
         if self.database_url is not None:
             validate_database_url(self.database_url.get_secret_value(), self.app_env)
         if self.app_env == "prod":
-            missing = [
-                name for name in ("database_url", "operator_secret") if getattr(self, name) is None
-            ]
+            required = (
+                ("database_url",)
+                if self.app_role == "worker"
+                else ("database_url", "operator_secret")
+            )
+            missing = [name for name in required if getattr(self, name) is None]
             if missing:
                 raise ValueError(f"missing required production settings: {', '.join(missing)}")
+            if self.app_role == "worker":
+                return self
             if len(self.operator_secret.get_secret_value()) < MIN_OPERATOR_SECRET_CHARS:
                 raise ValueError(
                     f"OPERATOR_SECRET must be at least {MIN_OPERATOR_SECRET_CHARS} characters"
