@@ -1,26 +1,90 @@
-"""FastAPI application factory.
+"""FastAPI application factory (M1).
 
-M0 exposes only the liveness probe; readiness, error envelope and request IDs arrive in M1.
+Middleware order, outermost first:
+RequestContext (request ID, access log, last-resort 500) -> CORS -> body-size limit -> routes.
 """
 
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app.api import health
+from app.api.errors import install_error_handlers
+from app.api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
+from app.config import Settings, get_settings
+from app.observability.logging import configure_logging
+from app.persistence.db import Database
+
+logger = logging.getLogger(__name__)
+
+CORS_ALLOWED_HEADERS = [
+    "Content-Type",
+    "X-Operator-Secret",
+    "X-Intake-Channel",
+    "X-Request-ID",
+    "Last-Event-ID",
+]
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings.log_level)
+    db = (
+        Database(
+            settings.database_url.get_secret_value(),
+            max_size=settings.db_pool_max_size,
+            connect_timeout_s=settings.db_connect_timeout_s,
+        )
+        if settings.database_url is not None
+        else None
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if db is not None:
+            await db.open()
+        logger.info("api started", extra={"app_env": settings.app_env, "version": __version__})
+        try:
+            yield
+        finally:
+            if db is not None:
+                await db.close()
+
     app = FastAPI(
         title="Lead Intake & Triage API",
         version=__version__,
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        lifespan=lifespan,
     )
+    app.state.settings = settings
+    app.state.db = db
 
-    @app.get("/api/health", tags=["health"])
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    install_error_handlers(app)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        json_limit=settings.max_json_body_bytes,
+        upload_limit=settings.max_upload_bytes,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+        allow_headers=CORS_ALLOWED_HEADERS,
+        expose_headers=["X-Request-ID", "Retry-After"],
+        allow_credentials=False,
+        max_age=600,
+    )
+    app.add_middleware(RequestContextMiddleware)
 
+    app.include_router(health.router)
     return app
 
 

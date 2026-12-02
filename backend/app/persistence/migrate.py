@@ -22,7 +22,9 @@ import psycopg
 
 from app.persistence.dburl import redact_database_url, validate_database_url
 
-DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+DEFAULT_MIGRATIONS_DIR = Path(
+    os.environ.get("MIGRATIONS_DIR") or Path(__file__).resolve().parents[2] / "migrations"
+)
 _FILENAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 _ADVISORY_LOCK_KEY = 0x4C454144  # arbitrary constant ("LEAD")
 
