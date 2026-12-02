@@ -28,6 +28,7 @@ class PipelineServices:
     sync_slots: asyncio.Semaphore
     ingest_per_ip: SlidingWindowLimiter
     ingest_global: SlidingWindowLimiter
+    batch_per_ip: SlidingWindowLimiter
     dispatcher: WorkerDispatcher
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
@@ -51,6 +52,9 @@ def make_services(
         sync_slots=asyncio.Semaphore(settings.sync_pipeline_concurrency),
         ingest_per_ip=SlidingWindowLimiter(settings.ingest_rate_per_minute, 60),
         ingest_global=SlidingWindowLimiter(settings.ingest_rate_global_per_hour, 3600),
+        batch_per_ip=SlidingWindowLimiter(
+            settings.batch_uploads_per_window, settings.batch_upload_window_s
+        ),
         dispatcher=dispatcher or build_dispatcher(settings, db),
         closers=closers or [],
     )

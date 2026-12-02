@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.jobs.handlers import JobHandler, LeadJobHandler
+from app.jobs.handlers import BatchRowJobHandler, JobHandler, LeadJobHandler
 from app.jobs.queue import (
     HEARTBEAT_SECONDS,
     LEAD_JOB_TYPES,
@@ -375,7 +375,10 @@ async def main_async(max_runtime_s: float | None) -> int:
     orchestrator, closers = build_production_orchestrator(settings, db)
     worker = Worker(
         db,
-        [LeadJobHandler(db, orchestrator, budget_s=settings.llm_worker_budget_s)],
+        [
+            LeadJobHandler(db, orchestrator, budget_s=settings.llm_worker_budget_s),
+            BatchRowJobHandler(db, orchestrator, budget_s=settings.llm_worker_budget_s),
+        ],
         config=WorkerConfig.from_settings(settings, max_runtime_s=max_runtime_s),
         runner_ref=os.environ.get("GITHUB_RUN_ID"),
         trigger=os.environ.get("GITHUB_EVENT_NAME", "local"),

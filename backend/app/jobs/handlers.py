@@ -12,8 +12,11 @@ from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 
+from app.domain.csv_batch import request_from_record
 from app.jobs.queue import LEAD_JOB_BACKOFF_SECONDS, ClaimedJob, release_for_retry
 from app.observability.audit import write_audit
+from app.orchestration import batches
+from app.orchestration.intake import accept_submission
 from app.orchestration.pipeline import PipelineOrchestrator, mark_unrecoverable
 from app.persistence.db import Database
 
@@ -143,3 +146,158 @@ class LeadJobHandler:
             metadata={"job_type": job.job_type, "attempts": job.attempt_count},
         )
         await mark_unrecoverable(conn, lead_id, run_id, "LEASE_EXPIRED")
+
+
+# ------------------------------------------------------------------------------ CSV batch rows
+
+
+async def _optional_run(conn: AsyncConnection, submission_id: Any) -> tuple[Any, Any, str] | None:
+    if submission_id is None:
+        return None
+    try:
+        return await _run_for_submission(conn, submission_id)
+    except LookupError:
+        return None  # a duplicate of a healthy lead: nothing to process
+
+
+def _row_failure_message(exc: BaseException | None, *, terminal: bool, has_lead: bool) -> str:
+    cause = type(exc).__name__ if exc is not None else "the worker stopped responding"
+    if not terminal:
+        return f"Processing attempt failed ({cause}); it will be retried automatically."
+    if has_lead:
+        return (
+            f"Processing failed after repeated attempts ({cause}). The lead was saved and "
+            "routed to manual review."
+        )
+    return f"Processing failed after repeated attempts ({cause}); no lead was created."
+
+
+class BatchRowJobHandler:
+    """PROCESS_BATCH_ROW: one CSV row through the same intake service (dedup, plan §5.8) and the
+    same ``PipelineOrchestrator`` as the single-lead API (plan §13.2).
+
+    Steps, each safe to repeat after a crash or a reclaimed lease:
+
+    1. intake (one transaction with the row's PROCESSING transition): skipped when the row is
+       already linked to its submission, so a retry never creates a second submission or lead;
+    2. the orchestrator, which resumes from its stage checkpoints;
+    3. the row's terminal transition (one transaction with counters and events).
+    """
+
+    job_types = ("PROCESS_BATCH_ROW",)
+
+    def __init__(self, db: Database, orchestrator: PipelineOrchestrator, *, budget_s: float):
+        self._db = db
+        self._orchestrator = orchestrator
+        self._budget_s = budget_s
+
+    async def run(self, job: ClaimedJob) -> None:
+        async with self._db.connection() as conn, conn.transaction():
+            row = await batches.lock_batch_of_row(conn, job.batch_row_id)
+            if row["status"] in batches.ROW_TERMINAL:
+                return  # finished by an earlier owner
+            if row["submission_id"] is None:
+                intake = await accept_submission(
+                    conn,
+                    request_from_record(row["raw_record"]),
+                    channel="CSV",
+                    correlation_id=f"batch:{row['batch_id']}:row:{row['row_number']}",
+                    job_owner=job.locked_by or "worker",
+                    batch_row_id=row["id"],
+                    create_job=False,
+                )
+                await batches.link_row_to_submission(
+                    conn, row["id"], submission_id=intake.submission_id,
+                    lead_id=intake.lead_id, is_duplicate=intake.is_duplicate,
+                )  # fmt: skip
+                await conn.execute(
+                    "UPDATE app.job_queue SET submission_id = %s WHERE id = %s",
+                    (intake.submission_id, job.id),
+                )
+                row["submission_id"] = intake.submission_id
+            await batches.set_row_state(
+                conn, row, "PROCESSING", "row.processing", {"attempt": job.attempt_count}
+            )
+            run = await _optional_run(conn, row["submission_id"])
+
+        if run is not None and run[2] not in ("COMPLETED", "FAILED"):
+            await self._orchestrator.run(run[0], llm_budget_s=self._budget_s)
+
+        async with self._db.connection() as conn, conn.transaction():
+            row = await batches.lock_batch_of_row(conn, job.batch_row_id)
+            if row["status"] in batches.ROW_TERMINAL:
+                return
+            cur = await conn.execute(
+                "SELECT lead_status, routing_reason, processing_status FROM app.leads"
+                " WHERE id = %s",
+                (row["lead_id"],),
+            )
+            lead_status, routing_reason, processing_status = await cur.fetchone()
+            run = await _optional_run(conn, row["submission_id"])
+            if run is not None and run[2] == "FAILED":
+                await batches.set_row_state(
+                    conn, row, "FAILED", "row.failed",
+                    {"error_code": "PROCESSING_FAILED", "retryable": False,
+                     "attempt": job.attempt_count,
+                     "error_message": "Processing failed; the lead was routed to manual review."},
+                    error_code="PROCESSING_FAILED",
+                    error_message="Processing failed; the lead was routed to manual review.",
+                )  # fmt: skip
+                return
+            await batches.set_row_state(
+                conn, row, "COMPLETED", "row.completed",
+                {"lead_id": str(row["lead_id"]), "submission_id": str(row["submission_id"]),
+                 "lead_status": lead_status, "processing_status": processing_status,
+                 "duplicate": row["is_duplicate"], "routing_reason": routing_reason},
+            )  # fmt: skip
+
+    async def on_error(
+        self, conn: AsyncConnection, job: ClaimedJob, owner: str, exc: BaseException
+    ) -> str | None:
+        try:
+            row = await batches.lock_batch_of_row(conn, job.batch_row_id)
+        except LookupError:
+            row = None
+        run = await _optional_run(conn, row["submission_id"]) if row else None
+        new_status = await record_lead_job_failure(
+            conn, job_id=job.id, owner=owner, attempt=job.attempt_count,
+            lead_id=row["lead_id"] if row else None,
+            pipeline_run_id=run[0] if run else None, exc=exc,
+        )  # fmt: skip
+        if new_status is None or row is None or row["status"] in batches.ROW_TERMINAL:
+            return new_status
+        terminal = new_status == "FAILED"
+        code = "PROCESSING_FAILED" if terminal else "PROCESSING_ERROR"
+        message = _row_failure_message(exc, terminal=terminal, has_lead=row["lead_id"] is not None)
+        await batches.set_row_state(
+            conn, row, "FAILED" if terminal else "QUEUED", "row.failed",
+            {"error_code": code, "error_message": message, "retryable": not terminal,
+             "attempt": job.attempt_count},
+            error_code=code, error_message=message,
+        )  # fmt: skip
+        return new_status
+
+    async def on_exhausted(self, conn: AsyncConnection, job: ClaimedJob) -> None:
+        try:
+            row = await batches.lock_batch_of_row(conn, job.batch_row_id)
+        except LookupError:
+            logger.error("exhausted batch job without row", extra={"job_id": str(job.id)})
+            return
+        run = await _optional_run(conn, row["submission_id"])
+        await write_audit(
+            conn, "JOB_EXHAUSTED", entity_type="job", entity_id=job.id,
+            lead_id=row["lead_id"], pipeline_run_id=run[0] if run else None,
+            batch_id=row["batch_id"], outcome="FAILED",
+            metadata={"job_type": job.job_type, "attempts": job.attempt_count},
+        )  # fmt: skip
+        if run is not None:
+            await mark_unrecoverable(conn, row["lead_id"], run[0], "LEASE_EXPIRED")
+        if row["status"] in batches.ROW_TERMINAL:
+            return
+        message = _row_failure_message(None, terminal=True, has_lead=row["lead_id"] is not None)
+        await batches.set_row_state(
+            conn, row, "FAILED", "row.failed",
+            {"error_code": "LEASE_EXPIRED", "error_message": message, "retryable": False,
+             "attempt": job.attempt_count},
+            error_code="LEASE_EXPIRED", error_message=message,
+        )  # fmt: skip

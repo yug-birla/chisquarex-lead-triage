@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     duplicate_wait_s: float = 25.0
     ingest_rate_per_minute: int = 20
     ingest_rate_global_per_hour: int = 300
+    batch_uploads_per_window: int = 5  # POST /api/batches per IP (plan §5.6)
+    batch_upload_window_s: int = 600
 
     # Request limits (plan §5.7, §5.2).
     max_json_body_bytes: int = 64 * 1024

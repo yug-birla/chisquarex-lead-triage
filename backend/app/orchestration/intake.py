@@ -44,7 +44,10 @@ async def accept_submission(
     correlation_id: str,
     job_owner: str,
     batch_row_id: Any = None,
+    create_job: bool = True,
 ) -> IntakeResult:
+    """``create_job=False``: the caller already holds a job for this work (a CSV row's
+    PROCESS_BATCH_ROW job), so no PROCESS_SUBMISSION job is created."""
     fingerprint = message_fingerprint(request.raw_text)
     async with conn.transaction():
         lead_id: Any = None
@@ -127,6 +130,7 @@ async def accept_submission(
                 (run_id, lead_id),
             )
             processing_status = "PENDING"
+        if trigger is not None and create_job:
             job_id = await insert_claimed_job(
                 conn,
                 job_type="PROCESS_SUBMISSION",
