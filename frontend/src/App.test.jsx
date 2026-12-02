@@ -1,6 +1,15 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import App, { NAV_ITEMS } from './App.jsx';
+import { json, mockApi } from './test/mockApi.js';
+
+const EMPTY = {
+  counts: { total: 0, auto_qualified: 0, needs_review: 0, approved: 0, rejected: 0,
+    processing: 0, processing_failed: 0, duplicate_submissions: 0 },
+  by_source: { email: 0, form: 0, dm: 0, transcript: 0 },
+  webhook: { pending: 0, delivered: 0, failed: 0 },
+  recent_leads: [], recent_batches: [], recent_failures: [],
+};
 
 function renderAt(path) {
   return render(
@@ -11,9 +20,7 @@ function renderAt(path) {
 }
 
 describe('App shell', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"status":"ok"}', { status: 200 })));
-  });
+  beforeEach(() => mockApi({ '/api/overview': () => json(EMPTY) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('renders the four PD-01 navigation areas', () => {
@@ -23,14 +30,15 @@ describe('App shell', () => {
     }
   });
 
-  it('lands directly on the dashboard overview without a login screen', () => {
+  it('lands directly on the dashboard overview without a login screen', async () => {
     renderAt('/');
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
-    expect(screen.queryByText(/log ?in|sign ?in|sign ?up/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
+    expect(await screen.findByText('No leads yet')).toBeInTheDocument();
+    expect(screen.queryByText(/log ?in|sign ?in|sign ?up|password/i)).not.toBeInTheDocument();
   });
 
   it('redirects unknown routes to the overview', () => {
     renderAt('/does-not-exist');
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
   });
 });

@@ -1,0 +1,24 @@
+import { Link } from 'react-router-dom';
+
+export default function PageHeader({ title, description, crumbs, actions, children }) {
+  return (
+    <header className="page-head">
+      <div className="page-head-text">
+        {crumbs && (
+          <nav className="crumbs" aria-label="Breadcrumb">
+            {crumbs.map((c, i) => (
+              <span key={c.label}>
+                {c.to ? <Link to={c.to}>{c.label}</Link> : <span aria-current="page">{c.label}</span>}
+                {i < crumbs.length - 1 && <span aria-hidden="true"> / </span>}
+              </span>
+            ))}
+          </nav>
+        )}
+        <h1 className="page-title">{title}</h1>
+        {description && <p className="page-desc">{description}</p>}
+        {children}
+      </div>
+      {actions && <div className="page-actions">{actions}</div>}
+    </header>
+  );
+}

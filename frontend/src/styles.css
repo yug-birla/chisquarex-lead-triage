@@ -1,72 +1,131 @@
+/* ChiSquareX design tokens + base. Component and page styles live in styles/*.css. */
 :root {
-  --bg: #f7f8fa;
-  --surface: #ffffff;
-  --text: #1c2430;
-  --muted: #5b6676;
-  --border: #dde2e8;
-  --accent: #0f766e;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ink: #080a09;
+  --surface: #101310;
+  --raised: #161b15;
+  --raised-2: #1c221b;
+  --rule: #293028;
+  --rule-strong: #3a4338;
+  --text: #f3f5ef;
+  --text-2: #a1a69b;
+  --text-3: #737a6e;
+  --lime: #c6ff00;
+  --lime-2: #a5d900;
+  --lime-ink: #0b1000;
+  --lime-tint: rgba(198, 255, 0, 0.1);
+  --approved: #e4f7b0;
+  --amber: #f5ae42;
+  --amber-tint: rgba(245, 174, 66, 0.12);
+  --red: #f06464;
+  --red-tint: rgba(240, 100, 100, 0.12);
+  --grey-tint: rgba(161, 166, 155, 0.12);
+
+  --font-display: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+  --font-ui: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  /* Type scale (1.2 minor third from 14px) */
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-base: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: 1.75rem;
+  --fs-2xl: 2.5rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --rail-width: 232px;
+  --focus: 0 0 0 2px var(--ink), 0 0 0 4px var(--lime);
+
+  color-scheme: dark;
+  font-family: var(--font-ui);
+  font-size: 16px;
   color: var(--text);
-  background: var(--bg);
+  background: var(--ink);
+  -webkit-font-smoothing: antialiased;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  background: var(--bg);
+  min-width: 320px;
+  background: var(--ink);
+  color: var(--text);
+  font-size: var(--fs-base);
+  line-height: 1.5;
 }
 
-.app-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 0;
+  line-height: 1.2;
 }
 
-.brand {
-  font-weight: 700;
+p {
+  margin: 0;
 }
 
-.app-header nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+a {
+  color: var(--lime);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
-.app-header nav a {
-  color: var(--muted);
-  text-decoration: none;
-  padding: 4px 2px;
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
 }
 
-.app-header nav a.active {
-  color: var(--accent);
-  border-bottom: 2px solid var(--accent);
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+  border-radius: var(--radius-sm);
 }
 
-.app-main {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 16px;
+::selection {
+  background: var(--lime);
+  color: var(--lime-ink);
 }
 
-.banner {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
-.banner-info {
-  background: #eef6ff;
-  color: #1e3a5f;
+.num {
+  font-variant-numeric: tabular-nums;
 }
 
-.banner-error {
-  background: #fdecec;
-  color: #7a1f1f;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

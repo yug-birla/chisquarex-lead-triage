@@ -78,3 +78,47 @@ export async function apiFetch(path, options = {}) {
 export function getHealth(options) {
   return apiFetch('/api/health', options);
 }
+
+// ---------------------------------------------------------------- endpoint helpers
+
+function withQuery(path, params) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  }
+  const qs = search.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+export const getOverview = (options) => apiFetch('/api/overview', options);
+export const listLeads = (params, options) => apiFetch(withQuery('/api/leads', params), options);
+export const getLead = (id, options) => apiFetch(`/api/leads/${encodeURIComponent(id)}`, options);
+export const getTrace = (id, options) =>
+  apiFetch(`/api/leads/${encodeURIComponent(id)}/trace`, options);
+export const getReadiness = (options) => apiFetch('/api/ready', options).catch((err) => {
+  // /api/ready answers 503 with the checks in error.details; surface them as data.
+  if (err instanceof ApiError && err.status === 503 && err.details) {
+    return { status: 'not_ready', checks: err.details };
+  }
+  throw err;
+});
+
+export function ingestLead({ source, raw_text, external_id }, options = {}) {
+  const body = { source, raw_text };
+  if (external_id) body.external_id = external_id;
+  return apiFetch('/api/ingest', {
+    method: 'POST',
+    body,
+    headers: { 'X-Intake-Channel': 'form' },
+    timeoutMs: 60000, // synchronous LLM + live enrichment; cold starts add more
+    ...options,
+  });
+}
+
+/** Absolute URL for the CSV export of the same filters the table uses (no pagination). */
+export function exportUrl(params) {
+  const { page: _page, page_size: _size, ...filters } = params || {};
+  return `${API_BASE_URL}${withQuery('/api/leads/export', filters)}`;
+}
+
+export { withQuery };
