@@ -869,6 +869,7 @@ Still open: **deployment gates DG-1 to DG-5** (§14.2), which have to be checked
 | M2 Schema | **Done** (local Postgres 16 + CI) | `1de560e`. The Supabase role/pooler check is part of DG-2. |
 | M3 Triage | **Done** | `ecd8234`. 29 tests. |
 | M4 Extraction schema | **Done** | `6dbc2ca`. |
-| M5 LLM gateway | **Code done; live verification pending DG-5 (keys)** | `12792d3`. Adapter and gateway unit tests pass; `tests/live/test_live_llm.py` is skipped until keys are configured. |
+| M5 LLM gateway | **Done** (live verified 2026-12-02) | `12792d3`, `824e664`. 5/5 live LLM tests: real Gemini and Groq extraction, real 404 → Groq fallback, real auth failures on both → safe FALLBACK, injection boundary. Daily-quota exhaustion is not triggered live (it would burn quota); it is covered by unit tests on documented error bodies. |
 | M6 Secure HTTP + enrichment | **Done** | `7bc5134`. 71 unit tests. 6 live DNS/HTTP tests passed locally on 2026-12-02 (MX, null MX, NXDOMAIN, example.com title, public name resolving to 127.0.0.1 blocked, dead domain degrades). |
-| M7–M15 | Not started | – |
+| M7 Orchestrator + `/api/ingest` | **Done locally; not deployed** | See the M7 commit. 23 integration tests against PostgreSQL 16 (PS response shape, 400 rules, dedup incl. cross-channel/external_id/conflict/10-way concurrency, persistence, audit, AUTO_QUALIFIED delivery + job, no delivery for review/rejected, fallback → review, crash → 202 + job handed to worker, checkpointed resume without repeated external calls, C-05 last resort, rate limit). 6/6 live end-to-end PS samples with real providers and live DNS/HTTP. |
+| M8–M15 | Not started | – |

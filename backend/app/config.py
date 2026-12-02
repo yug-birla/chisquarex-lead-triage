@@ -79,6 +79,12 @@ class Settings(BaseSettings):
     def dns_nameserver_list(self) -> list[str]:
         return [n.strip() for n in self.dns_nameservers.split(",") if n.strip()]
 
+    # Synchronous ingestion (plan §5.3, §5.6).
+    sync_pipeline_concurrency: int = 4
+    duplicate_wait_s: float = 25.0
+    ingest_rate_per_minute: int = 20
+    ingest_rate_global_per_hour: int = 300
+
     # Request limits (plan §5.7, §5.2).
     max_json_body_bytes: int = 64 * 1024
     max_upload_bytes: int = 1024 * 1024

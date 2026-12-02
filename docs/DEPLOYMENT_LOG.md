@@ -30,6 +30,8 @@ Not verified live: real daily-quota exhaustion. Triggering it would burn the eva
 
 - 2026-12-02: API Docker image (`backend/Dockerfile`) run locally with `APP_ENV=prod` against local PostgreSQL 16. `/api/health` returned 200, and `/api/ready` returned 200 after `RUN_MIGRATIONS_ON_START`. Memory about 45 MiB; uid 10001.
 - 2026-12-02: Live enrichment tests passed from the development machine (real DNS/HTTP).
+- 2026-12-02: Live end-to-end `POST /api/ingest` (production wiring: Gemini `gemini-3.5-flash-lite`, live DNS via 1.1.1.1/8.8.8.8, live HTTP) against a disposable local database `lead_triage_dev`. All 6 PS inputs gave VALID extractions. Northstar → AUTO_QUALIFIED (real MX + HTTP 200). PS sample 2 (gmail) → NEEDS_REVIEW. Spam → REJECTED. Support → NEEDS_REVIEW. The Acme and FreightPulse example domains are not resolvable or live today → NEEDS_REVIEW with explicit enrichment errors.
+- Supabase (DG-2) not tested: no session-pooler `DATABASE_URL` is configured.
 
 ## Deployments
 

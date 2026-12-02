@@ -117,8 +117,9 @@ _ERROR_CODES = {
 def _from_error(
     domain: str, error: SecureHttpError | None, duration_ms: int, budget_s: float
 ) -> WebsiteResult:
-    if error is None:  # budget ran out before any attempt could start
-        code, message = "WEBSITE_TIMEOUT", f"no response within {budget_s:.1f}s"
+    if error is None or error.code == "TIMEOUT":
+        # Report the overall PS-style budget, not the remaining time of the last fallback try.
+        code, message = "WEBSITE_TIMEOUT", f"no response within the {budget_s:.1f}s budget"
     else:
         code, message = _ERROR_CODES.get(error.code, "WEBSITE_CONNECTION_FAILED"), error.message
     blocked = code == "WEBSITE_BLOCKED_UNSAFE_ADDRESS"

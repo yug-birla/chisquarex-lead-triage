@@ -47,3 +47,10 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Root cause:** The development machine's system resolvers (router plus ISP) sometimes stall on uncached names. dnspython's default per-nameserver timeout (2 s) inside our 3 s lifetime left almost no time for a second server. An "unknown" DNS result is correctly never treated as verified, but it pushes otherwise-qualifying leads into review.
 - **Fix:** Per-nameserver timeout of 1 s within the 3 s lifetime, and an optional `DNS_NAMESERVERS` setting. Lookups remain live; nothing is mocked.
 - **Evidence:** 11 lookups per resolver set: system resolvers gave 1/11 unknown (max 3001 ms); `1.1.1.1,8.8.8.8` gave 0/11 unknown (max 758 ms). The recommended deployment setting is `DNS_NAMESERVERS=1.1.1.1,8.8.8.8`.
+
+## 2026-12-02 15:54 IST — Deadlock when identical leads arrive concurrently
+
+- **Symptom:** `test_concurrent_identical_submissions_create_one_lead` (10 identical submissions in parallel) failed with `psycopg.errors.DeadlockDetected ... while locking tuple in relation "leads"`.
+- **Root cause:** Every submission that lost the `ON CONFLICT (fingerprint)` race inserted its `submissions` row first. The foreign key implicitly takes a `FOR KEY SHARE` lock on the canonical lead row. Each transaction *then* ran `SELECT ... FOR UPDATE` on that lead. Two transactions both holding the share lock and each waiting to upgrade is a classic lock-upgrade deadlock. In production, a duplicate burst (a CSV with repeated rows, or a client retry storm) would have failed intake with a 500 or a failed job.
+- **Fix:** Take `FOR UPDATE` on the canonical lead immediately after identifying it, before inserting the submission, so the lock order is the same for every transaction and no upgrade happens.
+- **Evidence:** The concurrency test fails before the fix and passes 5/5 consecutive runs after it (1 lead, 10 submissions, exactly 1 pipeline run).

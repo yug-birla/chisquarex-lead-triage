@@ -213,3 +213,13 @@ async def test_reuse_skips_completed_checks():
     )
     assert mx.queries == [] and client.urls == []
     assert again.summary == first.summary
+
+
+async def test_timeout_message_reports_overall_budget():
+    client = ScriptedClient({
+        "https://acme.io/": SecureHttpError("TLS_ERROR", "bad"),
+        "http://acme.io/": SecureHttpError("TIMEOUT", "no response within 1.7s"),
+    })  # fmt: skip
+    result = await check_website("acme.io", client, budget_s=5.0)
+    assert result.issues[0].code == "WEBSITE_TIMEOUT"
+    assert "5.0s budget" in result.issues[0].message

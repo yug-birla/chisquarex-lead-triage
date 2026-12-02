@@ -7,18 +7,19 @@ RequestContext (request ID, access log, last-resort 500) -> CORS -> body-size li
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import health
+from app.api import health, ingest
 from app.api.errors import install_error_handlers
 from app.api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 from app.config import Settings, get_settings
 from app.observability.logging import configure_logging
+from app.orchestration.services import PipelineServices, build_production_services
 from app.persistence.db import Database
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,13 @@ CORS_ALLOWED_HEADERS = [
 ]
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+ServicesFactory = Callable[[Settings, Database], Awaitable[PipelineServices]]
+
+
+def create_app(
+    settings: Settings | None = None, *, services_factory: ServicesFactory | None = None
+) -> FastAPI:
+    """``services_factory`` exists for tests; production always uses real providers."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
     db = (
@@ -47,12 +54,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        services: PipelineServices | None = None
         if db is not None:
             await db.open()
+            services = await (services_factory or build_production_services)(settings, db)
+        app.state.pipeline = services
         logger.info("api started", extra={"app_env": settings.app_env, "version": __version__})
         try:
             yield
         finally:
+            if services is not None:
+                await services.aclose()
             if db is not None:
                 await db.close()
 
@@ -66,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = db
+    app.state.pipeline = None
 
     install_error_handlers(app)
     app.add_middleware(
@@ -85,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
 
     app.include_router(health.router)
+    app.include_router(ingest.router)
     return app
 
 
