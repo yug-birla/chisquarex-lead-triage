@@ -382,3 +382,26 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Lead detail: two independent column stacks, so a tall panel never leaves a hole. */
+.detail-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.detail-cols > .stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* One column: flatten the stacks so routing and verification come before the archived
+   original extraction. */
+@media (max-width: 1080px) {
+  .detail-cols { display: flex; flex-direction: column; align-items: stretch; }
+  .detail-cols > .stack { display: contents; }
+  .detail-cols .late-sm { order: 1; }
+}

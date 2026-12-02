@@ -37,6 +37,12 @@ describe('App shell', () => {
     expect(screen.queryByText(/log ?in|sign ?in|sign ?up|password/i)).not.toBeInTheDocument();
   });
 
+  it('shows the real API health check in the sidebar status card', async () => {
+    renderAt('/');
+    const card = await screen.findByText('API online');
+    expect(card).toHaveAttribute('data-state', 'online');
+  });
+
   it('redirects unknown routes to the overview', () => {
     renderAt('/does-not-exist');
     expect(screen.getByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();

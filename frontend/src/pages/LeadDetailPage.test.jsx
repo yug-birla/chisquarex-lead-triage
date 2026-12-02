@@ -67,6 +67,16 @@ describe('LeadDetailPage', () => {
     expect(within(rules).getByText(/Not met:/)).toBeInTheDocument();
   });
 
+  it('marks verification answers as favourable or not', async () => {
+    mockApi({ [`/api/leads/${LEAD_ID}`]: () => json(DETAIL) });
+    renderDetail();
+    const mx = (await screen.findByText('DNS/MX valid')).nextElementSibling;
+    expect(mx.querySelector('.bool')).toHaveAttribute('data-good', 'true');
+    const free = screen.getByText('Free provider').nextElementSibling;
+    expect(free).toHaveTextContent('No');
+    expect(free.querySelector('.bool')).toHaveAttribute('data-good', 'true');
+  });
+
   it('renders the raw message as text, never as HTML', async () => {
     mockApi({ [`/api/leads/${LEAD_ID}`]: () => json(DETAIL) });
     const { container } = renderDetail();

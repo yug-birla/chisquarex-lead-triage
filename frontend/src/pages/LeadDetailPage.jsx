@@ -103,63 +103,66 @@ function DetailBody({ data }) {
   const p = data.processing;
 
   return (
-    <div className="grid">
-      <Panel title="Lead fields" className="span-7"
-        note={data.reviewed ? 'Final values after human review' : 'Final values, currently identical to the AI extraction'}>
-        {data.extracted ? (
-          <KeyValue rows={FIELDS.map(([key, label]) => [label, fieldValue(key, data.extracted)])} />
-        ) : (
-          <p className="cell-muted">No extraction has been stored yet.</p>
-        )}
-      </Panel>
+    <div className="detail-cols">
+      <div className="stack">
+        <Panel title="Lead fields"
+          note={data.reviewed ? 'Final values after human review' : 'Final values, currently identical to the AI extraction'}>
+          {data.extracted ? (
+            <KeyValue rows={FIELDS.map(([key, label]) => [label, fieldValue(key, data.extracted)])} />
+          ) : (
+            <p className="cell-muted">No extraction has been stored yet.</p>
+          )}
+        </Panel>
 
-      <Panel title="Routing decision" className="span-5" note="Computed by backend rules, not by the AI model">
-        {data.status ? (
-          <>
-            <p className="reason">{data.routing_reason}</p>
-            {data.routing_rules && <RuleList rules={data.routing_rules} />}
-          </>
-        ) : (
-          <p className="cell-muted">This lead has not been routed yet.</p>
-        )}
-      </Panel>
+        <Panel title="Original message" note="Exactly as received">
+          <pre className="code raw-text">{data.raw_text}</pre>
+        </Panel>
 
-      <Panel title="Original message" className="span-7" note="Exactly as received">
-        <pre className="code raw-text">{data.raw_text}</pre>
-      </Panel>
+        <Panel title="Original AI extraction" className="late-sm"
+          note="Stored once and never edited. Reviewer changes are kept separately.">
+          {data.original_extraction ? (
+            <KeyValue rows={[
+              ...FIELDS.map(([key, label]) => [label, fieldValue(key, data.original_extraction)]),
+              ['Missing fields', data.original_extraction.missing_fields?.join(', ') || 'None'],
+            ]} />
+          ) : (
+            <p className="cell-muted">No extraction stored.</p>
+          )}
+        </Panel>
+      </div>
+      <div className="stack">
+        <Panel title="Routing decision" note="Computed by backend rules, not by the AI model">
+          {data.status ? (
+            <>
+              <p className="reason">{data.routing_reason}</p>
+              {data.routing_rules && <RuleList rules={data.routing_rules} />}
+            </>
+          ) : (
+            <p className="cell-muted">This lead has not been routed yet.</p>
+          )}
+        </Panel>
 
-      <Panel title="Verification" className="span-5" note="Live DNS/MX and website checks">
-        <EmailCheck check={email} />
-        <WebsiteCheck check={website} />
-      </Panel>
+        <Panel title="Verification" note="Live DNS/MX and website checks">
+          <EmailCheck check={email} />
+          <WebsiteCheck check={website} />
+        </Panel>
 
-      <Panel title="Original AI extraction" className="span-6"
-        note="Stored once and never edited. Reviewer changes are kept separately.">
-        {data.original_extraction ? (
+        <Panel title="Processing">
           <KeyValue rows={[
-            ...FIELDS.map(([key, label]) => [label, fieldValue(key, data.original_extraction)]),
-            ['Missing fields', data.original_extraction.missing_fields?.join(', ') || 'None'],
+            ['Processing', <StatusBadge key="p" kind="processing" value={data.processing_status} />],
+            ['Webhook', <StatusBadge key="w" kind="webhook" value={data.webhook_status} />],
+            ['Extraction', p.extraction_outcome === 'FALLBACK' ? 'Fallback (no valid model output)' : p.extraction_outcome],
+            ['Model', p.provider ? `${p.provider} / ${p.model}` : null],
+            ['Backend corrections', p.normalizations.length ? p.normalizations.map((n) => n.code).join(', ') : 'None'],
+            ['Run', p.run_status ? `${p.run_status.toLowerCase()} (${p.trigger?.toLowerCase()})` : null],
+            ['Started', p.started_at && formatFullDateTime(p.started_at)],
+            ['Finished', p.finished_at && formatFullDateTime(p.finished_at)],
+            ['Submissions', `${data.submission_count} (${data.duplicate_count} duplicate${data.duplicate_count === 1 ? '' : 's'})`],
+            ['External ID', data.external_id || 'None'],
+            ['Lead ID', <span key="id" className="num">{data.lead_id}</span>],
           ]} />
-        ) : (
-          <p className="cell-muted">No extraction stored.</p>
-        )}
-      </Panel>
-
-      <Panel title="Processing" className="span-6">
-        <KeyValue rows={[
-          ['Processing', <StatusBadge key="p" kind="processing" value={data.processing_status} />],
-          ['Webhook', <StatusBadge key="w" kind="webhook" value={data.webhook_status} />],
-          ['Extraction', p.extraction_outcome === 'FALLBACK' ? 'Fallback (no valid model output)' : p.extraction_outcome],
-          ['Model', p.provider ? `${p.provider} / ${p.model}` : null],
-          ['Backend corrections', p.normalizations.length ? p.normalizations.map((n) => n.code).join(', ') : 'None'],
-          ['Run', p.run_status ? `${p.run_status.toLowerCase()} (${p.trigger?.toLowerCase()})` : null],
-          ['Started', p.started_at && formatFullDateTime(p.started_at)],
-          ['Finished', p.finished_at && formatFullDateTime(p.finished_at)],
-          ['Submissions', `${data.submission_count} (${data.duplicate_count} duplicate${data.duplicate_count === 1 ? '' : 's'})`],
-          ['External ID', data.external_id || 'None'],
-          ['Lead ID', <span key="id" className="num">{data.lead_id}</span>],
-        ]} />
-      </Panel>
+        </Panel>
+      </div>
     </div>
   );
 }
@@ -199,6 +202,17 @@ export function RuleList({ rules }) {
   );
 }
 
+/** Yes/No with a literal ✓/✗; colour says whether the answer is favourable for routing. */
+function Bool({ value, good, unknown }) {
+  if (value !== true && value !== false) return <span className="cell-muted">{checkLabel(value, { unknown })}</span>;
+  return (
+    <span className="bool" data-good={String(value === good)}>
+      {value ? <CheckIcon size={14} /> : <CrossIcon size={14} />}
+      {checkLabel(value)}
+    </span>
+  );
+}
+
 function Issues({ check }) {
   if (!check?.errors?.length) return null;
   return (
@@ -223,8 +237,8 @@ function EmailCheck({ check }) {
         <>
           <KeyValue rows={[
             ['Domain', check.target],
-            ['DNS/MX valid', checkLabel(check.domain_valid, { unknown: 'Unknown (lookup failed)' })],
-            ['Free provider', checkLabel(check.is_free_email)],
+            ['DNS/MX valid', <Bool key="d" value={check.domain_valid} good={true} unknown="Unknown (lookup failed)" />],
+            ['Free provider', <Bool key="f" value={check.is_free_email} good={false} />],
             ['Mail servers', check.mx_hosts?.length ? check.mx_hosts.join(', ') : null],
           ]} />
           <Issues check={check} />
@@ -247,7 +261,7 @@ function WebsiteCheck({ check }) {
         <>
           <KeyValue rows={[
             ['Domain', check.target],
-            ['Live', checkLabel(check.website_live)],
+            ['Live', <Bool key="l" value={check.website_live} good={true} />],
             ['HTTP status', check.website_status_code],
             ['Page title', check.website_title],
             ['Final URL', check.final_url],

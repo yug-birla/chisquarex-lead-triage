@@ -1,8 +1,11 @@
 import { useApiStatus } from '../lib/useApiStatus.js';
 
 export default function ApiStatusBanner(props) {
-  const { status, attempt, retry } = useApiStatus(props);
+  return <ApiStatusNotice {...useApiStatus(props)} />;
+}
 
+/** Renders a status from useApiStatus; AppShell shares one check with the rail card. */
+export function ApiStatusNotice({ status, attempt, retry }) {
   if (status === 'online' || status === 'checking') return null;
 
   if (status === 'waking') {

@@ -179,8 +179,8 @@ function RecentLeads({ leads }) {
         <thead>
           <tr>
             <th scope="col">Lead</th>
-            <th scope="col">Contact / company</th>
-            <th scope="col">Intent</th>
+            <th scope="col" className="hide-sm">Contact / company</th>
+            <th scope="col" className="hide-sm">Intent</th>
             <th scope="col">Status</th>
             <th scope="col">Received</th>
           </tr>
@@ -189,11 +189,11 @@ function RecentLeads({ leads }) {
           {leads.map((lead) => (
             <tr key={lead.lead_id}>
               <td><Link className="cell-id" to={`/leads/${lead.lead_id}`}>{shortId(lead.lead_id)}</Link></td>
-              <td className="cell-clip">
+              <td className="cell-clip hide-sm">
                 <span className="cell-strong">{lead.contact_name || lead.company_name || '—'}</span>
                 {lead.contact_name && lead.company_name && <span className="cell-muted">, {lead.company_name}</span>}
               </td>
-              <td>{INTENT_LABELS[lead.intent] || '—'}</td>
+              <td className="hide-sm">{INTENT_LABELS[lead.intent] || '—'}</td>
               <td><StatusBadge value={lead.status} /></td>
               <td className="cell-muted">{formatRelative(lead.created_at)}</td>
             </tr>

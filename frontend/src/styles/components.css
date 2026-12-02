@@ -296,26 +296,22 @@ a.stat:hover {
 }
 
 /* ---------------------------------------------------------------- badges */
+/* Sharp, technical status tags (reference: outlined code-style labels). */
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-family: var(--font-code);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.5;
   white-space: nowrap;
   border: 1px solid currentColor;
   background: var(--grey-tint);
   color: var(--text-2);
-}
-
-.badge::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .badge[data-tone='lime'] { color: var(--lime); background: var(--lime-tint); }
@@ -650,4 +646,21 @@ a.stat:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* ---------------------------------------------------------------- boolean checks */
+.bool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bool svg { flex: none; }
+.bool[data-good='true'] svg { color: var(--lime); }
+.bool[data-good='false'] svg { color: var(--red); }
+
+/* Columns that can be dropped on narrow screens without losing the row's meaning. */
+@media (max-width: 600px) {
+  .hide-sm { display: none; }
+  .table th, .table td { padding-left: 8px; padding-right: 8px; }
 }

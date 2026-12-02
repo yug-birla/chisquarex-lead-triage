@@ -71,9 +71,10 @@
 }
 
 .rail-link.active {
-  background: var(--lime);
-  color: var(--lime-ink);
-  box-shadow: 0 0 24px rgba(198, 255, 0, 0.18);
+  background: var(--lime-tint);
+  border-color: var(--lime);
+  color: var(--lime);
+  box-shadow: inset 3px 0 0 var(--lime), 0 0 18px rgba(198, 255, 0, 0.08);
 }
 
 .rail-link svg {
@@ -88,6 +89,22 @@
   padding: 0 var(--space-2);
   font-size: var(--fs-xs);
   color: var(--text-3);
+}
+
+.rail-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.rail-status .health-dot {
+  font-weight: 500;
+  color: var(--text);
 }
 
 .health-dot {
