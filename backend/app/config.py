@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     operator_secret_failures_per_window: int = 5  # failed secret checks per IP...
     operator_secret_window_s: int = 900  # ...per 15 minutes, then 429
     webhook_retry_per_minute: int = 10  # POST /api/leads/{id}/webhook/retry per IP
+    review_per_minute: int = 30  # POST /api/leads/{id}/review per IP (plan §5.6)
 
     # Worker dispatch (PC-03: fine-grained PAT, Actions: write only).
     github_dispatch_token: SecretStr | None = None

@@ -239,6 +239,13 @@ async def lead_detail(conn: AsyncConnection, lead_id: Any) -> dict[str, Any] | N
     )
     delivery = await cur.fetchone()
 
+    await cur.execute(
+        "SELECT id, version, action, reviewer_label, changes, previous_lead_status, created_at"
+        " FROM app.review_versions WHERE lead_id = %s ORDER BY version DESC LIMIT 1",
+        (lead_id,),
+    )
+    review = await cur.fetchone()
+
     data = _jsonable(row)
     email = next((c for c in checks if c["check_type"] == "EMAIL_DOMAIN"), {})
     website = next((c for c in checks if c["check_type"] == "WEBSITE"), {})
@@ -280,6 +287,9 @@ async def lead_detail(conn: AsyncConnection, lead_id: Any) -> dict[str, Any] | N
             "validation_errors": data["validation_errors"] or [],
         },
         "latest_delivery": _jsonable(delivery) if delivery else None,
+        "latest_review": _jsonable(review) if review else None,
+        "reviewable": row["lead_status"] == "NEEDS_REVIEW"
+        and row["processing_status"] in ("COMPLETED", "FAILED"),
     }
 
 

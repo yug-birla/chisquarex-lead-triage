@@ -36,6 +36,7 @@ class PipelineServices:
     settings_put_per_ip: SlidingWindowLimiter
     settings_bad_secret_per_ip: SlidingWindowLimiter
     webhook_retry_per_ip: SlidingWindowLimiter
+    review_per_ip: SlidingWindowLimiter
     # Resolver for validating a destination when it is saved (None = system DNS). Delivery
     # always re-resolves and re-validates through the Secure HTTP Client.
     webhook_resolver: Any = None
@@ -77,6 +78,7 @@ def make_services(
             settings.operator_secret_failures_per_window, settings.operator_secret_window_s
         ),
         webhook_retry_per_ip=SlidingWindowLimiter(settings.webhook_retry_per_minute, 60),
+        review_per_ip=SlidingWindowLimiter(settings.review_per_minute, 60),
         webhook_resolver=webhook_resolver,
         closers=closers,
     )
