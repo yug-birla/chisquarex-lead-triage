@@ -33,7 +33,9 @@ def build_gateway(
     if settings.groq_api_key and settings.groq_model:
         slots.append(
             ProviderSlot(
-                GroqAdapter(settings.groq_model, poster),
+                GroqAdapter(
+                    settings.groq_model, poster, reasoning_effort=settings.groq_reasoning_effort
+                ),
                 [Credential("groq", "default", settings.groq_api_key.get_secret_value())],
                 TokenBucket(settings.groq_rpm),
             )

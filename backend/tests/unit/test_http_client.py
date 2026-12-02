@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import json
 import socket
 from dataclasses import replace
 
@@ -303,3 +304,54 @@ async def test_unresolvable_host_is_dns_failed():
     finally:
         await client.close()
     assert info.value.code == "DNS_FAILED"
+
+
+async def test_multi_chunk_body_is_read_completely(servers):
+    """Regression: StreamReader.read(n) returns after the first chunk; bodies must be complete."""
+
+    async def chunked(request):
+        response = web.StreamResponse()
+        response.content_type = "text/html"
+        await response.prepare(request)
+        for part in (b"<html><head>", b"<title>Complete", b" Title</title>", b"</head></html>"):
+            await response.write(part)
+            await asyncio.sleep(0.05)
+        await response.write_eof()
+        return response
+
+    srv = await servers({"/": chunked})
+    client = make_client([srv.port])
+    try:
+        resp = await client.request("GET", f"http://site.test:{srv.port}/", total_timeout_s=5)
+    finally:
+        await client.close()
+    assert resp.body == b"<html><head><title>Complete Title</title></head></html>"
+    assert not resp.truncated
+
+
+async def test_llm_transport_reads_multi_chunk_json_completely():
+    from app.llm.transport import AiohttpJsonPoster
+
+    async def chunked(request):
+        response = web.StreamResponse()
+        response.content_type = "application/json"
+        await response.prepare(request)
+        for part in (b'{"candidates": ', b'[{"content": {"parts": ', b'[{"text": "{}"}]}}]}'):
+            await response.write(part)
+            await asyncio.sleep(0.05)
+        await response.write_eof()
+        return response
+
+    app = web.Application()
+    app.router.add_post("/", chunked)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    poster = AiohttpJsonPoster()
+    try:
+        result = await poster(
+            f"http://127.0.0.1:{server.port}/", headers={}, payload={}, timeout_s=5
+        )
+    finally:
+        await poster.close()
+        await server.close()
+    assert json.loads(result.body)["candidates"][0]["content"]["parts"][0]["text"] == "{}"

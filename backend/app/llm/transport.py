@@ -14,6 +14,7 @@ from typing import Any, Protocol
 import aiohttp
 
 from app.llm.types import ProviderError
+from app.security.http_read import read_capped
 
 MAX_RESPONSE_BYTES = 256 * 1024
 
@@ -61,8 +62,8 @@ class AiohttpJsonPoster:
                 timeout=timeout,
                 allow_redirects=False,
             ) as response:
-                raw = await response.content.read(MAX_RESPONSE_BYTES + 1)
-                if len(raw) > MAX_RESPONSE_BYTES:
+                raw, truncated = await read_capped(response.content, MAX_RESPONSE_BYTES)
+                if truncated:
                     raise ProviderError("PROVIDER_ERROR", "provider response too large")
                 return HttpResult(
                     status=response.status,

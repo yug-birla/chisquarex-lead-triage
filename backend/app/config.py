@@ -7,6 +7,7 @@ The same settings schema serves the API and the worker (blueprint §18.4).
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import SecretStr, model_validator
@@ -17,12 +18,17 @@ from app.persistence.dburl import validate_database_url
 AppEnv = Literal["dev", "test", "prod"]
 DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 MIN_OPERATOR_SECRET_CHARS = 32
+# Repo-root .env for local development; absent (and ignored) in containers and CI.
+REPO_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     # hide_input_in_errors: a failed startup must never print raw secrets into logs.
     model_config = SettingsConfigDict(
-        env_file=".env", extra="ignore", frozen=True, hide_input_in_errors=True
+        env_file=(REPO_ENV_FILE, ".env"),
+        extra="ignore",
+        frozen=True,
+        hide_input_in_errors=True,
     )
 
     app_env: AppEnv = "dev"
@@ -35,11 +41,21 @@ class Settings(BaseSettings):
     db_connect_timeout_s: float = 5.0
     ready_timeout_s: float = 3.0
 
-    # LLM providers (server-side only). GEMINI_API_KEYS: "alias:key[,alias:key]" (PC-04).
+    # LLM providers (server-side only). Either GEMINI_API_KEYS="alias:key[,alias:key]" or
+    # indexed GEMINI_API_KEY_1.._3. PC-04: only the first credential is used unless the owner
+    # attests that the keys belong to separately entitled projects
+    # (GEMINI_MULTI_PROJECT_KEYS=true); keys of one project share a quota.
     gemini_api_keys: SecretStr | None = None
-    gemini_model: str | None = None
+    gemini_api_key_1: SecretStr | None = None
+    gemini_api_key_2: SecretStr | None = None
+    gemini_api_key_3: SecretStr | None = None
+    gemini_multi_project_keys: bool = False
+    # Defaults verified against the live model lists on 2026-12-02 (docs/DEPLOYMENT_LOG.md).
+    gemini_model: str | None = "gemini-3.5-flash-lite"
+    # Groq limits apply per organization, so one key is used (GROQ_API_KEY).
     groq_api_key: SecretStr | None = None
-    groq_model: str | None = None
+    groq_model: str | None = "openai/gpt-oss-120b"
+    groq_reasoning_effort: str | None = "low"  # gpt-oss is a reasoning model
     gemini_rpm: float = 8.0  # ~80 % of the free-tier limit observed in AI Studio (DG-5)
     groq_rpm: float = 20.0
     gemini_thinking_budget: int | None = None  # only for models that support thinkingConfig
@@ -55,6 +71,13 @@ class Settings(BaseSettings):
     github_owner: str | None = None
     github_repo: str | None = None
     github_workflow_file: str = "queue-worker.yml"
+
+    # Enrichment DNS: empty = system resolvers; e.g. "1.1.1.1,8.8.8.8" to pin public resolvers.
+    dns_nameservers: str = ""
+
+    @property
+    def dns_nameserver_list(self) -> list[str]:
+        return [n.strip() for n in self.dns_nameservers.split(",") if n.strip()]
 
     # Request limits (plan §5.7, §5.2).
     max_json_body_bytes: int = 64 * 1024
@@ -88,7 +111,16 @@ class Settings(BaseSettings):
     def gemini_credentials(self) -> list[tuple[str, SecretStr]]:
         """Parse ``alias:key`` entries; an entry without an alias gets ``key<n>``."""
         if self.gemini_api_keys is None:
-            return []
+            indexed = [
+                (f"gemini-{n}", key)
+                for n, key in (
+                    (1, self.gemini_api_key_1),
+                    (2, self.gemini_api_key_2),
+                    (3, self.gemini_api_key_3),
+                )
+                if key is not None and key.get_secret_value().strip()
+            ]
+            return indexed if self.gemini_multi_project_keys else indexed[:1]
         credentials: list[tuple[str, SecretStr]] = []
         raw = self.gemini_api_keys.get_secret_value()
         for index, entry in enumerate(e.strip() for e in raw.split(",")):
@@ -98,7 +130,7 @@ class Settings(BaseSettings):
             if not sep:
                 alias, key = f"key{index + 1}", entry
             credentials.append((alias.strip(), SecretStr(key.strip())))
-        return credentials
+        return credentials if self.gemini_multi_project_keys else credentials[:1]
 
     @property
     def llm_configured(self) -> bool:

@@ -184,3 +184,15 @@ def test_groq_daily_limit_with_retry_after():
 )
 def test_groq_error_classification(status, body, category):
     assert classify_groq_error(status, body, {}).category == category
+
+
+async def test_groq_reasoning_effort_is_sent_only_when_configured():
+    body = json.dumps({"choices": [{"message": {"content": "{}"}}]})
+    plain = FakePoster(HttpResult(200, {}, body))
+    await GroqAdapter("m", plain).generate(system="s", user="u", api_key="k", timeout_s=1)
+    assert "reasoning_effort" not in plain.calls[0]["payload"]
+    reasoning = FakePoster(HttpResult(200, {}, body))
+    await GroqAdapter("m", reasoning, reasoning_effort="low").generate(
+        system="s", user="u", api_key="k", timeout_s=1
+    )
+    assert reasoning.calls[0]["payload"]["reasoning_effort"] == "low"

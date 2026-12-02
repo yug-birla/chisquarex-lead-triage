@@ -26,6 +26,8 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 from aiohttp.abc import AbstractResolver
 
+from app.security.http_read import read_capped
+
 IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 SENSITIVE_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
@@ -262,13 +264,12 @@ class SecureHttpClient:
     async def _read(
         self, response: aiohttp.ClientResponse, url: str, redirects: list[str]
     ) -> SecureResponse:
-        limit = self.policy.max_body_bytes
-        body = await response.content.read(limit + 1)
+        body, truncated = await read_capped(response.content, self.policy.max_body_bytes)
         return SecureResponse(
             status=response.status,
             url=url,
             headers={k.lower(): v for k, v in response.headers.items()},
-            body=body[:limit],
-            truncated=len(body) > limit,
+            body=body,
+            truncated=truncated,
             redirects=redirects,
         )

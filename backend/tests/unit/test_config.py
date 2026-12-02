@@ -64,8 +64,23 @@ def test_secrets_never_appear_in_repr_or_errors():
     assert "tooshort-secret-value" not in str(info.value)
 
 
+def test_only_one_gemini_credential_without_multi_project_attestation():
+    """PC-04: keys from one project share a quota, so extra keys are ignored by default."""
+    explicit = Settings(_env_file=None, gemini_api_keys="primary:AAA,second:BBB")
+    assert [a for a, _ in explicit.gemini_credentials()] == ["primary"]
+    indexed = Settings(_env_file=None, gemini_api_key_1="AAA", gemini_api_key_2="BBB")
+    assert [a for a, _ in indexed.gemini_credentials()] == ["gemini-1"]
+    attested = Settings(
+        _env_file=None, gemini_api_key_1="AAA", gemini_api_key_2="BBB",
+        gemini_multi_project_keys=True,
+    )  # fmt: skip
+    assert [a for a, _ in attested.gemini_credentials()] == ["gemini-1", "gemini-2"]
+
+
 def test_gemini_credentials_parsing():
-    settings = Settings(_env_file=None, gemini_api_keys="primary:AAA, BBB ,,")
+    settings = Settings(
+        _env_file=None, gemini_api_keys="primary:AAA, BBB ,,", gemini_multi_project_keys=True
+    )
     creds = settings.gemini_credentials()
     assert [alias for alias, _ in creds] == ["primary", "key2"]
     assert creds[0][1].get_secret_value() == "AAA"
@@ -73,6 +88,7 @@ def test_gemini_credentials_parsing():
 
 
 def test_llm_configured_requires_key_and_model():
-    assert not Settings(_env_file=None, gemini_api_keys="a:k").llm_configured
-    assert Settings(_env_file=None, gemini_api_keys="a:k", gemini_model="m").llm_configured
+    assert not Settings(_env_file=None).llm_configured
+    assert not Settings(_env_file=None, gemini_api_keys="a:k", gemini_model=None).llm_configured
+    assert Settings(_env_file=None, gemini_api_keys="a:k").llm_configured  # verified default model
     assert Settings(_env_file=None, groq_api_key="k", groq_model="m").llm_configured

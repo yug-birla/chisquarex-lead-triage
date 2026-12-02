@@ -7,14 +7,24 @@ Records deployment-gate checks and deployment results **only after they are actu
 | Gate | Check | Status | Observed on | Notes |
 |---|---|---|---|---|
 | DG-1 | Render Free signup and Docker web service with no payment method | OPEN (owner action) | – | Requires the owner's own Render account sign-in; cannot be performed by the assistant. Stop and report on any payment prompt. |
-| DG-2 | Supabase Free, spend cap on, session pooler reachable over IPv4 | OPEN | – | – |
+| DG-2 | Supabase Free, spend cap on, session pooler reachable over IPv4 | BLOCKED | 2026-12-02 | `.env` has no `DATABASE_URL`. It has only `NEXT_PUBLIC_SUPABASE_URL` and a publishable key, which are for the Supabase Data API and cannot open a Postgres connection; the backend does not use them (AD-04). Needs the session-pooler URI from Supabase → Connect → Session pooler. |
 | DG-3 | Cloudflare Pages static deploy, no Functions or paid plan | OPEN | – | – |
 | DG-4 | Public GitHub repo, free standard runners, PAT with Actions:write only | PARTIAL | 2026-12-02 | Repo `yug-birla/chisquarex-lead-triage` is public (unauthenticated API GET returns 200). CI runs on GitHub-hosted runners (run 46912193263 green). The dispatch PAT is not created yet. |
-| DG-5 | Gemini key (one per project) and Groq key; model IDs and limits recorded | OPEN | – | – |
+| DG-5 | Gemini key (one per project) and Groq key; model IDs and limits recorded | PASSED (keys/models); RPM limits not yet read from AI Studio | 2026-12-02 | See "Verified model IDs and limits". |
 
 ## Verified model IDs and limits
 
-_Not yet verified._
+Verified 2026-12-02 against the live model lists (`GET /v1beta/models`, `GET /openai/v1/models`) and with real extraction calls on synthetic PS Sample 1. No key values were printed.
+
+| Provider | Credentials | Model selected | Result |
+|---|---|---|---|
+| Gemini | `GEMINI_API_KEY_1` and `_2` both valid (49 generateContent models). **Only key 1 is used** (PC-04) until the owner confirms the keys belong to separately entitled projects (`GEMINI_MULTI_PROJECT_KEYS=true`). | `gemini-3.5-flash-lite` | 4/4 first-call VALID after the read fix (1.4–3.8 s). Rejected alternatives: `gemini-3.1-flash-lite` and `gemini-3.5-flash` returned 503 "high demand"; `gemini-2.5-flash-lite` returned 404 "no longer available to new users". |
+| Groq | `GROQ_API_KEY` used (Groq limits are per organization; `_1`/`_2` unused) | `openai/gpt-oss-120b`, `reasoning_effort=low` | VALID in about 1.1 s. `openai/gpt-oss-20b` and `qwen/qwen3.8-27b` were also VALID. |
+
+Live tests (`pytest -m live tests/live`): real Gemini extraction ✔; real Groq extraction ✔; real Gemini 404 falls back to Groq ✔; real auth rejection on both providers gives a safe FALLBACK, the credential is disabled, and no key appears in records ✔; prompt-injection boundary ✔.
+
+Not verified live: real daily-quota exhaustion. Triggering it would burn the evaluation quota. The reset-boundary logic is covered by unit tests using the providers' documented error bodies (Gemini `PerDay` quotaId leads to a cooldown until the next 00:00 America/Los_Angeles plus 5 min). The free-tier RPM/RPD numbers are only visible in AI Studio; `GEMINI_RPM=8` stays a conservative assumption until the owner reads them.
+
 
 ## Local verification (not deployment)
 

@@ -33,3 +33,17 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Root cause:** There were two contributors. (1) The test's fake provider ignored the per-call `timeout_s`, which the real transport enforces; that part is a test artifact. (2) A genuine gateway flaw: after a TIMEOUT, NETWORK_ERROR or PROVIDER_ERROR, the gateway slept its ~1 s backoff without checking the remaining budget. A sync `/api/ingest` request could therefore overrun its 30 s budget before falling back.
 - **Fix:** Skip the backoff (and let the budget check route to the next provider or the fallback) unless at least `MIN_USEFUL_CALL_S` would remain after sleeping. The fake provider now honours `timeout_s`, like the real transport.
 - **Evidence:** `backend/tests/unit/test_llm_gateway.py::test_budget_is_never_exceeded`.
+
+## 2026-12-02 15:45 IST — Outbound HTTP bodies were truncated after the first network chunk
+
+- **Symptom:** During live M5 verification, `gemini-3.5-flash-lite` intermittently returned "non-JSON success body" on HTTP 200, so every affected lead wasted one LLM call. A plain `aiohttp` reproduction with `await response.read()` always produced complete, valid JSON.
+- **Root cause:** Both the LLM transport and the Secure HTTP Client read bodies with `response.content.read(limit + 1)`. `StreamReader.read(n)` returns as soon as *any* bytes are buffered, not after n bytes or EOF. Responses that arrive in several TCP chunks were cut off after the first chunk. The same bug could drop website `<title>`s and truncate webhook response excerpts.
+- **Fix:** A shared `read_capped()` (`app/security/http_read.py`) loops until EOF or the size cap. Both clients use it.
+- **Evidence:** `tests/unit/test_http_client.py::test_multi_chunk_body_is_read_completely` and `::test_llm_transport_reads_multi_chunk_json_completely` stream bodies in delayed chunks. Both fail with the old code (verified by stashing the fix) and pass with the new one. A live re-probe gave 4/4 first-call successes.
+
+## 2026-12-02 15:45 IST — Slow first nameserver made legitimate email domains "unknown"
+
+- **Symptom:** The live test `test_live_mx_for_real_mail_domain` (google.com) failed once with `DNS_LOOKUP_FAILED` after exactly 3.0 s, having passed earlier. A repeat showed `freightpulse.com` as ERROR on one run and NEGATIVE on the next.
+- **Root cause:** The development machine's system resolvers (router plus ISP) sometimes stall on uncached names. dnspython's default per-nameserver timeout (2 s) inside our 3 s lifetime left almost no time for a second server. An "unknown" DNS result is correctly never treated as verified, but it pushes otherwise-qualifying leads into review.
+- **Fix:** Per-nameserver timeout of 1 s within the 3 s lifetime, and an optional `DNS_NAMESERVERS` setting. Lookups remain live; nothing is mocked.
+- **Evidence:** 11 lookups per resolver set: system resolvers gave 1/11 unknown (max 3001 ms); `1.1.1.1,8.8.8.8` gave 0/11 unknown (max 758 ms). The recommended deployment setting is `DNS_NAMESERVERS=1.1.1.1,8.8.8.8`.

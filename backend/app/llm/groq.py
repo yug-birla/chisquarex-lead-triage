@@ -20,16 +20,25 @@ URL = "https://api.groq.com/openai/v1/chat/completions"
 class GroqAdapter:
     name = "groq"
 
-    def __init__(self, model: str, poster: JsonPoster, *, max_tokens: int = 1024) -> None:
+    def __init__(
+        self,
+        model: str,
+        poster: JsonPoster,
+        *,
+        max_tokens: int = 2048,
+        reasoning_effort: str | None = None,
+    ) -> None:
         self.model = model
         self._poster = poster
+        # Reasoning models spend completion tokens on hidden reasoning before the JSON answer.
         self._max_tokens = max_tokens
+        self._reasoning_effort = reasoning_effort
 
     def next_daily_reset(self, now: datetime) -> None:
         return None  # no documented fixed boundary; rely on retry-after or a 24 h cooldown
 
     def build_payload(self, system: str, user: str) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
@@ -39,6 +48,9 @@ class GroqAdapter:
             "max_tokens": self._max_tokens,
             "response_format": {"type": "json_object"},
         }
+        if self._reasoning_effort:
+            payload["reasoning_effort"] = self._reasoning_effort
+        return payload
 
     async def generate(
         self, *, system: str, user: str, api_key: str, timeout_s: float

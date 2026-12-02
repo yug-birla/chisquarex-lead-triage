@@ -15,7 +15,8 @@ import dns.resolver
 from app.domain.free_email import is_free_email_domain
 from app.enrichment.types import EmailDomainResult, EnrichmentIssue
 
-DNS_LIFETIME_S = 3.0
+DNS_LIFETIME_S = 3.0  # total budget per lookup
+DNS_TRY_TIMEOUT_S = 1.0  # per nameserver, so one stalled resolver cannot eat the whole budget
 
 
 class MxLookupError(Exception):
@@ -31,9 +32,18 @@ class MxResolver(Protocol):
 class DnsPythonMxResolver:
     """Live DNS via dnspython's async resolver (system nameservers)."""
 
-    def __init__(self, lifetime_s: float = DNS_LIFETIME_S) -> None:
+    def __init__(
+        self,
+        lifetime_s: float = DNS_LIFETIME_S,
+        *,
+        try_timeout_s: float = DNS_TRY_TIMEOUT_S,
+        nameservers: list[str] | None = None,
+    ) -> None:
         self._resolver = dns.asyncresolver.Resolver()
+        if nameservers:
+            self._resolver.nameservers = nameservers
         self._resolver.lifetime = lifetime_s
+        self._resolver.timeout = try_timeout_s
 
     async def mx(self, domain: str) -> list[tuple[int, str]]:
         try:
