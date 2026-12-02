@@ -16,7 +16,7 @@ from typing import Any
 
 import psycopg
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
@@ -32,6 +32,13 @@ from app.domain.csv_batch import (
 )
 from app.observability.context import current_request_id
 from app.orchestration import batches as b
+from app.orchestration.batch_stream import (
+    StreamConfig,
+    StreamSlots,
+    batch_head,
+    parse_cursor,
+    stream_batch_events,
+)
 from app.orchestration.services import PipelineServices
 
 router = APIRouter(prefix="/api", tags=["batches"])
@@ -236,6 +243,87 @@ async def get_batch(batch_id: str, request: Request) -> dict[str, Any]:
     if detail is None:
         raise ApiError("NOT_FOUND", "Batch not found.", 404)
     return detail
+
+
+_EVENTS_DESCRIPTION = """Server-Sent Events stream of batch progress (plan §8).
+
+Resume with the `Last-Event-ID` header (sent by the browser on reconnect) or `?last_event_id=`.
+A missing, invalid or future cursor first yields `batch.snapshot`. Events: `batch.snapshot`,
+`batch.started`, `row.processing`, `row.completed`, `row.failed`, `batch.progress`,
+`batch.completed`, `batch.error`. A `: ping` comment is sent every 15 s; the stream closes after
+`batch.completed` / `batch.error`, or after 10 minutes (the client then reconnects).
+"""
+
+
+def _slots(request: Request) -> StreamSlots:
+    slots = getattr(request.app.state, "sse_slots", None)
+    if slots is None:
+        settings = request.app.state.settings
+        slots = StreamSlots(settings.sse_max_streams_per_ip, settings.sse_max_streams_global)
+        request.app.state.sse_slots = slots
+    return slots
+
+
+@router.get(
+    "/batches/{batch_id}/events",
+    response_class=StreamingResponse,
+    description=_EVENTS_DESCRIPTION,
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "Event stream"},
+        404: {"description": "Batch not found"},
+        429: {"description": "Too many concurrent streams (3 per IP, 20 in total)"},
+        503: {"description": "Database unavailable"},
+    },
+)
+async def batch_events(batch_id: str, request: Request) -> StreamingResponse:
+    try:
+        key = uuid.UUID(batch_id)
+    except ValueError as exc:
+        raise ApiError("NOT_FOUND", "Batch not found.", 404) from exc
+    services = _services(request)
+    try:
+        head = await batch_head(services.db, key)
+    except (PoolTimeout, psycopg.OperationalError) as exc:
+        raise ApiError(
+            "SERVICE_UNAVAILABLE", "Lead storage is temporarily unavailable.", 503
+        ) from exc
+    if head is None:
+        raise ApiError("NOT_FOUND", "Batch not found.", 404)
+
+    raw_cursor = request.headers.get("last-event-id")
+    if raw_cursor is None:
+        raw_cursor = request.query_params.get("last_event_id")
+    cursor = parse_cursor(raw_cursor)
+
+    client = request.client.host if request.client else "unknown"
+    slots = _slots(request)
+    if not slots.acquire(client):
+        raise ApiError(
+            "RATE_LIMITED", "Too many open progress streams; close another tab and retry.", 429,
+            headers={"Retry-After": "5"},
+        )  # fmt: skip
+
+    settings = request.app.state.settings
+    config = StreamConfig(
+        poll_interval_s=settings.sse_poll_interval_s,
+        heartbeat_s=settings.sse_heartbeat_s,
+        max_lifetime_s=settings.sse_max_lifetime_s,
+    )
+
+    async def body():
+        try:
+            async for frame in stream_batch_events(
+                services.db, key, cursor, config, is_disconnected=request.is_disconnected
+            ):
+                yield frame
+        finally:
+            slots.release(client)
+
+    return StreamingResponse(
+        body(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ---------------------------------------------------------------- helpers

@@ -114,6 +114,13 @@ class Settings(BaseSettings):
     batch_uploads_per_window: int = 5  # POST /api/batches per IP (plan §5.6)
     batch_upload_window_s: int = 600
 
+    # SSE batch progress (plan §8, §5.6).
+    sse_poll_interval_s: float = 1.0
+    sse_heartbeat_s: float = 15.0
+    sse_max_lifetime_s: float = 600.0
+    sse_max_streams_per_ip: int = 3
+    sse_max_streams_global: int = 20
+
     # Request limits (plan §5.7, §5.2).
     max_json_body_bytes: int = 64 * 1024
     max_upload_bytes: int = 1024 * 1024
