@@ -84,7 +84,7 @@ These come from PS wording that is open to more than one reading. Each will be s
 | I-05 | "Missing values … returned as null and listed in `missing_fields`" | `missing_fields` is **recomputed by the backend** as exactly the set of null factual fields among `contact_name`, `email`, `company_name`, `company_domain` and `budget`. If the model's list differed, that is recorded as a normalization. |
 | I-06 | "No hallucination" | Backend guards: an extracted `email` must occur literally (case-insensitive) in `raw_text`. An extracted `company_domain` must occur in `raw_text` or equal the domain of a non-free extracted email. Otherwise the value is set to null with a recorded warning. This is deterministic validation (AD-26), not a scoring model. |
 | I-07 | Missing `source` on `/api/ingest` | `source` is required and must be one of `email`, `form`, `dm`, `transcript` (case-insensitive, trimmed). Otherwise the response is `400 INVALID_SOURCE` listing the allowed values. `raw_text` errors take precedence. Unknown extra JSON fields are ignored. |
-| I-08 | `enrichment_errors` element type | The PS shows `[]` with no element type. The public response uses **strings** of the form `"<check>: <CODE> – <message>"`. Structured objects are kept in the trace. |
+| I-08 | `enrichment_errors` element type | The PS shows `[]` with no element type. The public response uses **strings** of the form `"<check>: <CODE> - <message>"`. Structured objects are kept in the trace. |
 | I-09 | Website check target | Only `https://<company_domain>/`. On a TLS or connection failure (not an HTTP error status), and if time remains, `http://<company_domain>/` is tried. On NXDOMAIN, `www.<company_domain>` is tried. URLs in the raw text are never fetched. |
 
 ---
