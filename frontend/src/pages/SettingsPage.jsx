@@ -1,7 +1,8 @@
 import PageHeader from '../components/PageHeader.jsx';
 import Panel from '../components/Panel.jsx';
 import { ErrorState, LoadingState } from '../components/States.jsx';
-import { getReadiness } from '../lib/api.js';
+import WebhookSettings from '../components/WebhookSettings.jsx';
+import { getReadiness, getWebhookSettings } from '../lib/api.js';
 import { API_BASE_URL } from '../lib/config.js';
 import { useApi } from '../lib/useApi.js';
 
@@ -14,10 +15,12 @@ const CHECKS = [
 
 export default function SettingsPage() {
   const ready = useApi((signal) => getReadiness({ signal }), []);
+  const webhook = useApi((signal) => getWebhookSettings({ signal }), []);
   return (
     <>
-      <PageHeader title="Settings" description="Live status of the services this dashboard depends on." />
+      <PageHeader title="Settings" description="Outbound webhook delivery and the live status of the services this dashboard depends on." />
       <div className="grid">
+        <WebhookSettings query={webhook} />
         <Panel title="System status" className="span-7"
           actions={<button type="button" className="btn btn-sm" onClick={ready.reload}>Check again</button>}>
           {ready.error && <ErrorState error={ready.error} onRetry={ready.reload} />}

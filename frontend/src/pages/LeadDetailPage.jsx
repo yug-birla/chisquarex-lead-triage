@@ -5,6 +5,7 @@ import PageHeader from '../components/PageHeader.jsx';
 import Panel from '../components/Panel.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Timeline from '../components/Timeline.jsx';
+import WebhookDelivery from '../components/WebhookDelivery.jsx';
 import { ErrorState, LoadingState } from '../components/States.jsx';
 import { getLead, getTrace } from '../lib/api.js';
 import {
@@ -92,12 +93,12 @@ export default function LeadDetailPage() {
         ))}
       </div>
 
-      {tab === 'overview' ? <DetailBody data={data} /> : <TraceTab leadId={leadId} />}
+      {tab === 'overview' ? <DetailBody data={data} onChange={lead.reload} /> : <TraceTab leadId={leadId} />}
     </>
   );
 }
 
-function DetailBody({ data }) {
+function DetailBody({ data, onChange }) {
   const email = data.enrichment_checks.find((c) => c.check_type === 'EMAIL_DOMAIN');
   const website = data.enrichment_checks.find((c) => c.check_type === 'WEBSITE');
   const p = data.processing;
@@ -162,6 +163,8 @@ function DetailBody({ data }) {
             ['Lead ID', <span key="id" className="num">{data.lead_id}</span>],
           ]} />
         </Panel>
+
+        <WebhookDelivery leadId={data.lead_id} leadWebhookStatus={data.webhook_status} onChange={onChange} />
       </div>
     </div>
   );

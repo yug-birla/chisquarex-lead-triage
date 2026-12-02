@@ -134,3 +134,29 @@ export function uploadBatch(file, options = {}) {
 export const listBatches = (params, options) => apiFetch(withQuery('/api/batches', params), options);
 export const getBatch = (id, options) =>
   apiFetch(`/api/batches/${encodeURIComponent(id)}`, options);
+
+// ---------------------------------------------------------------- webhooks (plan §7.6)
+
+export const getWebhookSettings = (options) => apiFetch('/api/settings/webhook', options);
+
+/**
+ * Save the webhook destination. `url` undefined keeps the saved destination (toggle only);
+ * null removes it. The operator secret travels only in this request's header and is never
+ * stored by this module.
+ */
+export function saveWebhookSettings({ url, enabled }, operatorSecret, options = {}) {
+  const body = { enabled };
+  if (url !== undefined) body.url = url;
+  return apiFetch('/api/settings/webhook', {
+    method: 'PUT',
+    body,
+    headers: { 'X-Operator-Secret': operatorSecret },
+    ...options,
+  });
+}
+
+export const getWebhookAttempts = (leadId, options) =>
+  apiFetch(`/api/leads/${encodeURIComponent(leadId)}/webhook/attempts`, options);
+
+export const retryWebhook = (leadId, options = {}) =>
+  apiFetch(`/api/leads/${encodeURIComponent(leadId)}/webhook/retry`, { method: 'POST', ...options });
