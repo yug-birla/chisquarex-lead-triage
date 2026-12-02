@@ -11,6 +11,11 @@ function renderAt(path) {
 }
 
 describe('App shell', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"status":"ok"}', { status: 200 })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
   it('renders the four PD-01 navigation areas', () => {
     renderAt('/');
     for (const item of NAV_ITEMS) {

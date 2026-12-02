@@ -55,3 +55,18 @@ body {
   margin: 0 auto;
   padding: 16px;
 }
+
+.banner {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.banner-info {
+  background: #eef6ff;
+  color: #1e3a5f;
+}
+
+.banner-error {
+  background: #fdecec;
+  color: #7a1f1f;
+}

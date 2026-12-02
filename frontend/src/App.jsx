@@ -3,6 +3,7 @@ import OverviewPage from './pages/OverviewPage.jsx';
 import LeadManagementPage from './pages/LeadManagementPage.jsx';
 import LeadIntakePage from './pages/LeadIntakePage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
+import ApiStatusBanner from './components/ApiStatusBanner.jsx';
 
 // PD-01: four top-level areas; the live URL lands directly on the dashboard (no login).
 export const NAV_ITEMS = [
@@ -25,6 +26,7 @@ export default function App() {
           ))}
         </nav>
       </header>
+      <ApiStatusBanner />
       <main className="app-main">
         <Routes>
           <Route path="/" element={<Navigate to="/overview" replace />} />
