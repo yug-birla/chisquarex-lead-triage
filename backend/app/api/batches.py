@@ -10,6 +10,7 @@ not affect the others.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from typing import Any
@@ -33,6 +34,7 @@ from app.domain.csv_batch import (
 from app.observability.context import current_request_id
 from app.orchestration import batches as b
 from app.orchestration.batch_stream import (
+    SlotLease,
     StreamConfig,
     StreamSlots,
     batch_head,
@@ -296,34 +298,63 @@ async def batch_events(batch_id: str, request: Request) -> StreamingResponse:
     cursor = parse_cursor(raw_cursor)
 
     client = request.client.host if request.client else "unknown"
-    slots = _slots(request)
-    if not slots.acquire(client):
+    lease = _slots(request).lease(client)
+    if lease is None:
         raise ApiError(
             "RATE_LIMITED", "Too many open progress streams; close another tab and retry.", 429,
             headers={"Retry-After": "5"},
         )  # fmt: skip
 
-    settings = request.app.state.settings
-    config = StreamConfig(
-        poll_interval_s=settings.sse_poll_interval_s,
-        heartbeat_s=settings.sse_heartbeat_s,
-        max_lifetime_s=settings.sse_max_lifetime_s,
-    )
+    try:
+        settings = request.app.state.settings
+        config = StreamConfig(
+            poll_interval_s=settings.sse_poll_interval_s,
+            heartbeat_s=settings.sse_heartbeat_s,
+            max_lifetime_s=settings.sse_max_lifetime_s,
+        )
 
-    async def body():
+        async def body():
+            try:
+                async for frame in stream_batch_events(
+                    services.db, key, cursor, config, is_disconnected=request.is_disconnected
+                ):
+                    yield frame
+            finally:
+                lease.release()
+
+        return _SlotStreamingResponse(
+            body(),
+            lease,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+    except BaseException:
+        lease.release()  # nothing will ever run the stream: give the slot back now
+        raise
+
+
+class _SlotStreamingResponse(StreamingResponse):
+    """Releases the stream slot however the response ends.
+
+    The generator's ``finally`` only runs once the generator has started. If the client is
+    already gone when the server sends the response headers (or the send fails for any other
+    reason), Starlette never starts the generator, so without this the slot would leak until
+    the process restarts.
+    """
+
+    def __init__(self, content, lease: SlotLease, **kwargs) -> None:
+        super().__init__(content, **kwargs)
+        self._lease = lease
+
+    async def __call__(self, scope, receive, send) -> None:
         try:
-            async for frame in stream_batch_events(
-                services.db, key, cursor, config, is_disconnected=request.is_disconnected
-            ):
-                yield frame
+            await super().__call__(scope, receive, send)
         finally:
-            slots.release(client)
-
-    return StreamingResponse(
-        body(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+            self._lease.release()
+            aclose = getattr(self.body_iterator, "aclose", None)
+            if aclose is not None:
+                with contextlib.suppress(Exception):
+                    await aclose()
 
 
 # ---------------------------------------------------------------- helpers

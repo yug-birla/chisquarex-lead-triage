@@ -9,6 +9,7 @@ worker (only the LLM, DNS and HTTP boundaries are fakes, as in test_batches).
 """
 
 import asyncio
+import contextlib
 import json
 import socket
 import threading
@@ -502,3 +503,122 @@ async def test_no_database_connection_is_held_while_sleeping(db_url, harness):
     assert len(in_use_while_sleeping) >= 5
     assert set(in_use_while_sleeping) == {0}
     assert frames[1].startswith("id: ") and "event: batch.snapshot" in frames[1]
+
+
+# ---------------------------------------------------------------- slot lifecycle (M11 fix)
+
+
+async def _asgi_stream(app, bid, *, send, receive):
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+        "scheme": "http", "path": f"/api/batches/{bid}/events", "raw_path": b"",
+        "query_string": b"", "root_path": "", "client": ("10.9.9.9", 5555),
+        "server": ("test", 80), "headers": [(b"accept", b"text/event-stream")],
+    }  # fmt: skip
+    await app(scope, receive, send)
+
+
+@pytest.fixture
+async def asgi_app(db_url, harness):
+    app = create_app(Settings(_env_file=None, database_url=db_url, batch_uploads_per_window=1000,
+                              **FAST), services_factory=harness.factory())  # fmt: skip
+    async with app.router.lifespan_context(app):
+        yield app
+
+
+def _active(app) -> int:
+    slots = getattr(app.state, "sse_slots", None)
+    return slots.active if slots else 0
+
+
+async def _new_batch(app) -> str:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        r = await client.post("/api/batches", files={"file": ("l.csv", csv_bytes(rows(1, tag())),
+                                                               "text/csv")})  # fmt: skip
+    assert r.status_code == 202, r.text
+    return r.json()["batch_id"]
+
+
+async def test_slot_released_when_client_left_before_headers_were_sent(asgi_app):
+    """The client is gone before the first byte: the stream generator never starts."""
+    bid = await _new_batch(asgi_app)
+
+    async def send(message):
+        raise OSError("client disconnected")  # the very first send (response start) fails
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    with contextlib.suppress(OSError):  # the middleware may log it as a 500 instead
+        await _asgi_stream(asgi_app, bid, send=send, receive=receive)
+    assert _active(asgi_app) == 0
+
+
+async def test_slot_released_when_client_disconnects_before_first_event(asgi_app):
+    bid = await _new_batch(asgi_app)
+    sent = []
+
+    async def send(message):
+        sent.append(message["type"])
+
+    async def receive():
+        return {"type": "http.disconnect"}  # disconnected from the start
+
+    await asyncio.wait_for(_asgi_stream(asgi_app, bid, send=send, receive=receive), 10)
+    assert _active(asgi_app) == 0
+
+
+async def test_slot_released_when_the_stream_raises(asgi_app, monkeypatch):
+    bid = await _new_batch(asgi_app)
+    import app.api.batches as batches_api
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("database exploded mid-stream")
+        yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(batches_api, "stream_batch_events", broken)
+
+    async def send(message):
+        pass
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    with contextlib.suppress(RuntimeError):  # logged as a 500 by the middleware
+        await _asgi_stream(asgi_app, bid, send=send, receive=receive)
+    assert _active(asgi_app) == 0
+
+
+async def test_slot_released_when_setup_fails_after_acquire(asgi_app, monkeypatch):
+    bid = await _new_batch(asgi_app)
+    import app.api.batches as batches_api
+
+    def broken_config(**kwargs):
+        raise RuntimeError("bad configuration")
+
+    monkeypatch.setattr(batches_api, "StreamConfig", broken_config)
+
+    async def send(message):
+        pass
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    with contextlib.suppress(RuntimeError):  # logged as a 500 by the middleware
+        await _asgi_stream(asgi_app, bid, send=send, receive=receive)
+    assert _active(asgi_app) == 0
+
+
+def test_slot_lease_release_is_idempotent():
+    from app.orchestration.batch_stream import StreamSlots
+
+    slots = StreamSlots(per_ip=1, total=2)
+    lease = slots.lease("a")
+    assert lease is not None and slots.lease("a") is None
+    other = slots.lease("b")
+    for _ in range(3):
+        lease.release()
+    assert slots.active == 1  # releasing twice never frees someone else's slot
+    other.release()
+    assert slots.active == 0

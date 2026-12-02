@@ -177,6 +177,10 @@ class StreamSlots:
         self._count += 1
         return True
 
+    def lease(self, ip: str) -> SlotLease | None:
+        """Acquire a slot and return a handle whose ``release()`` is safe to call many times."""
+        return SlotLease(self, ip) if self.acquire(ip) else None
+
     def release(self, ip: str) -> None:
         n = self._by_ip.get(ip, 0)
         if n <= 1:
@@ -184,3 +188,23 @@ class StreamSlots:
         else:
             self._by_ip[ip] = n - 1
         self._count = max(0, self._count - 1)
+
+
+class SlotLease:
+    """One acquired stream slot. ``release()`` is idempotent, so every exit path (generator
+    ``finally``, response teardown, an error before the response exists) can call it and the
+    slot is returned exactly once."""
+
+    def __init__(self, slots: StreamSlots, ip: str) -> None:
+        self._slots = slots
+        self._ip = ip
+        self._held = True
+
+    @property
+    def held(self) -> bool:
+        return self._held
+
+    def release(self) -> None:
+        if self._held:
+            self._held = False
+            self._slots.release(self._ip)
