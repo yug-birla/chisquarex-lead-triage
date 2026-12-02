@@ -155,7 +155,7 @@ The `POST /api/ingest` request is synchronous as agreed: the caller receives the
 3. Required headers: `source`, `raw_text`; optional: `external_id`.
 4. If required headers are absent, reject the batch with a clear error. If a row is malformed or has invalid content, record that row's error and continue with other rows.
 5. Create one persisted batch-row record and one job for each valid row. Do not keep the only copy of uploaded data in process memory.
-6. Trigger the background worker promptly through GitHub Actions `repository_dispatch`; a scheduled queue-drain workflow is a recovery fallback.
+6. Trigger the background worker promptly through GitHub Actions `workflow_dispatch` (amended by PC-03; originally `repository_dispatch`); a scheduled queue-drain workflow is a recovery fallback.
 7. Worker claims jobs safely from PostgreSQL, applies bounded concurrency/rate limits, and invokes the same Pipeline Orchestrator used by single-lead requests.
 8. Worker persists row outcomes and appends batch events.
 9. FastAPI streams persisted batch events to the browser through SSE. The database remains the source of truth.
@@ -198,7 +198,7 @@ The `POST /api/ingest` request is synchronous as agreed: the caller receives the
 | LLM fallback | Groq | Fallback only after Gemini credentials/provider are unavailable under the configured policy |
 | Live progress | Server-Sent Events (SSE) | Batch progress to React |
 | Frontend hosting | Cloudflare Pages Free | Static Vite application |
-| API hosting | Koyeb Free Web Service, conditional deployment gate | Public FastAPI endpoint and SSE |
+| API hosting | Render Free Web Service (AD-19 as amended by PC-01, 2026-12-02), conditional on signup and deployment needing no payment method | Public FastAPI endpoint and SSE |
 | Version control | Public GitHub repository | Source, incremental commits and worker workflow |
 
 ### 5.2 Modular monolith
@@ -592,7 +592,7 @@ The public repository runs a standard GitHub-hosted runner when:
 
 The dispatch payload must not contain raw lead messages or secrets; it only signals that work exists. The worker reads durable jobs from Supabase. Keep the worker run bounded (drain a configured number/time budget, then exit) and use DB leases for concurrency safety.
 
-Required worker secrets are stored as GitHub Actions secrets, not in the repository. The Koyeb backend stores only the server-side token required to trigger the workflow. A fine-grained GitHub token for `repository_dispatch` currently requires repository `Contents: write`; scope it to this one repository only, never place it in the frontend, and revisit a GitHub App token if available. Do not run secret-bearing worker jobs in untrusted pull-request contexts.
+Required worker secrets are stored as GitHub Actions secrets, not in the repository. The API backend (Render, per amended AD-19) stores only the server-side token required to trigger the workflow. **Amended by PC-03:** use `workflow_dispatch` with a repository-scoped fine-grained token granting **Actions: write** only; never grant `Contents: write` (which `repository_dispatch` would require). Scope it to this one repository only, never place it in the frontend, and revisit a GitHub App token if available. Do not run secret-bearing worker jobs in untrusted pull-request contexts.
 
 Standard GitHub-hosted runners are currently free and unlimited for public repositories. This is a current platform rule and must be rechecked before deployment; the repository must be public as required by the PS. [GitHub runner documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
 
@@ -853,18 +853,20 @@ Mocks may be used for unit tests, but the deployed enrichment path must perform 
 | Component | Planned service | Constraint |
 |---|---|---|
 | React/Vite frontend | Cloudflare Pages Free | Static assets only; do not add billable Pages Functions for this MVP |
-| FastAPI public API/SSE | Koyeb Free Web Service, **conditional** | 512 MB RAM, 0.1 vCPU, 2 GB SSD; one free service per organization; Frankfurt or Washington, D.C.; scales to zero after 1 hour without traffic; not a worker service |
+| FastAPI public API/SSE | Render Free Web Service (Docker, US region), **conditional** (amended 2026-12-02, PC-01) | 512 MB RAM, 0.1 CPU; spins down after 15 minutes without traffic, about 1 minute to wake; ephemeral filesystem (all state lives in Supabase). Stop and report if any payment method is requested. |
 | Background worker | GitHub Actions standard hosted runner | Public repo required; standard runner usage currently free/unlimited for public repos; runs are ephemeral, not an always-on worker |
 | Database | Supabase Free PostgreSQL | 500 MB database, 5 GB egress, 1 GB file storage; free projects can pause after a week of low activity |
 
-### 18.2 Critical Koyeb account gate
+### 18.2 Critical API-host account gate (amended 2026-12-02)
 
-Koyeb currently documents that its Free Web Service is never charged, but its billing FAQ also says a valid payment method must remain associated with an account and describes card verification/charges when selecting paid plans. Therefore Koyeb is **not unconditional** under our strict zero-cost policy. Do not proceed if account creation or service setup requires adding a payment method that the user has not approved, or if the UI would select a paid plan. Use only the explicitly labelled `free` instance. [Koyeb pricing FAQ](https://www.koyeb.com/docs/faqs/pricing) · [Koyeb instance limits](https://www.koyeb.com/docs/reference/instances)
+**Amendment (PC-01, owner-approved 2026-12-02):** Koyeb's pricing FAQ requires a credit card for fraud prevention, so Koyeb is **not used**. The API is hosted on **Render Free Web Service**, strictly on condition that signup and deployment need no payment method. If Render shows any card, payment or paid-plan prompt, stop and report it to the owner. No fallback host is pre-approved, and Hugging Face Docker Spaces is explicitly excluded under the $0 constraint. Platform eligibility remains an open deployment gate (DG-1 in `IMPLEMENTATION_PLAN.md`) until it is verified on the real account. All deployed processes connect to Supabase through the shared Supavisor **session pooler**, because the Free direct connection is IPv6-only and Render and GitHub runners are IPv4-only.
+
+*Original analysis, kept for history:* Koyeb currently documents that its Free Web Service is never charged, but its billing FAQ also says a valid payment method must remain associated with an account and describes card verification/charges when selecting paid plans. Therefore Koyeb is **not unconditional** under our strict zero-cost policy. Do not proceed if account creation or service setup requires adding a payment method that the user has not approved, or if the UI would select a paid plan. Use only the explicitly labelled `free` instance. [Koyeb pricing FAQ](https://www.koyeb.com/docs/faqs/pricing) · [Koyeb instance limits](https://www.koyeb.com/docs/reference/instances)
 
 ### 18.3 Provider limits to plan around
 
-- Cloudflare Pages static asset requests are currently free/unlimited; free builds are limited (currently 500 builds/month and one concurrent build). The Vite app is static; API calls go to Koyeb. [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/) · [Pages pricing](https://developers.cloudflare.com/pages/functions/pricing/)
-- Koyeb Free cannot host a Worker Service, has low CPU/RAM, scales to zero after one hour idle and is only available in Frankfurt/Washington, D.C. Expect cold starts and keep memory usage small. [Koyeb instance docs](https://www.koyeb.com/docs/reference/instances)
+- Cloudflare Pages static asset requests are currently free/unlimited; free builds are limited (currently 500 builds/month and one concurrent build). The Vite app is static; API calls go to the Render API (amended AD-19). [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/) · [Pages pricing](https://developers.cloudflare.com/pages/functions/pricing/)
+- *(Superseded by the PC-01 amendment: Koyeb is not used. Render Free spins down after 15 min idle and has about a 1 min cold start.)* Koyeb Free cannot host a Worker Service, has low CPU/RAM, scales to zero after one hour idle and is only available in Frankfurt/Washington, D.C. Expect cold starts and keep memory usage small. [Koyeb instance docs](https://www.koyeb.com/docs/reference/instances)
 - GitHub standard hosted runners are currently free and unlimited for public repositories; verify plan/policy at deployment. [GitHub runner docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
 - Supabase Free currently includes 500 MB DB size, 5 GB egress and 1 GB file storage, and pauses projects after a week of low activity. It does not include automatic backups. Export/backup important evaluation data manually. [Supabase pricing](https://supabase.com/pricing) · [Project pausing](https://supabase.com/docs/guides/platform/free-project-pausing)
 - Gemini/Groq free quotas are provider/model/account dependent and may change. Read current quota limits for the selected model(s), configure conservative rate limits and do not assume multiple keys yield independent quotas.
@@ -872,7 +874,7 @@ Koyeb currently documents that its Free Web Service is never charged, but its bi
 ### 18.4 Deployment responsibilities
 
 - Cloudflare Pages serves the production Vite build.
-- Koyeb runs one FastAPI API service; it handles REST, synchronous lead pipeline and SSE only.
+- Render Free (amended AD-19) runs one FastAPI API service; it handles REST, synchronous lead pipeline and SSE only.
 - GitHub Actions runs the worker on demand via backend-triggered repository dispatch plus scheduled queue-drain recovery.
 - Supabase stores all durable state. No job or batch state exists only in worker memory.
 - API and worker use the same backend package/codebase and settings schema.
@@ -1035,7 +1037,7 @@ The architecture is accepted, but these parameters must be made explicit before/
 | Enrichment null semantics | Confirm nullable meaning for checks not applicable | Do not report an unattempted check as a verified negative |
 | Operator secret | Bootstrap and evaluator access mechanism | Do not publish secret in repo/README or store in browser/DB |
 | Worker dispatch | Fine-grained GitHub token or GitHub App, rate limiting and scheduled fallback | Single-repo scope; no raw leads in dispatch payload |
-| Koyeb eligibility | Confirm account signup/service creation does not violate $0/payment-method constraint | Stop if payment/paid tier is required without explicit approval |
+| API host eligibility (Render Free, amended AD-19; DG-1) | Confirm account signup/service creation does not violate $0/payment-method constraint | Stop if payment/paid tier is required without explicit approval |
 | API compatibility | Exact OpenAPI response models and webhook payload schema | Preserve all PS fields and use additive extensions only |
 | Public data exposure | Demonstration data and public review behavior | Synthetic/non-sensitive records only |
 
@@ -1067,7 +1069,7 @@ The following are decisions explicitly accepted in the discussion and must not b
 | AD-16 | Public evaluation instance, no mandatory login; backend abuse/security controls; synthetic evaluation data. |
 | AD-17 | Unit, integration, end-to-end and failure/security testing, with repeatable sample dataset. |
 | AD-18 | Separate API and worker processes/services sharing the same backend codebase and Supabase job store. |
-| AD-19 | $0 spend is a hard constraint; planned Cloudflare Pages + conditional Koyeb Free API + GitHub Actions public-repo worker + Supabase Free. Do not proceed with any paid tier or unapproved billing method. |
+| AD-19 | $0 spend is a hard constraint; planned Cloudflare Pages + conditional **Render Free** API (amended 2026-12-02 by PC-01; originally Koyeb Free, which requires a card) + GitHub Actions public-repo worker + Supabase Free via the session pooler. Do not proceed with any paid tier or unapproved billing method; stop and report if a payment method is requested. |
 | AD-20 | Formal API contracts grouped by ingestion, batch/SSE, leads, review, webhooks, export and health; stable `lead_id`, distinct `submission_id`, FastAPI OpenAPI source of truth and standardized errors. |
 | AD-21 | Preserve historical versions of extraction and enrichment for every intentional pipeline run; never overwrite earlier results. |
 | AD-22 | Retain evaluation data through the evaluation period; no automatic deletion; provide explicit manual cleanup/reset. |
@@ -1080,6 +1082,19 @@ The following are decisions explicitly accepted in the discussion and must not b
 | AD-29 | Public application, but webhook destination changes require a separate operator secret; no conventional login. |
 | AD-30 | Structured logs plus persistent Supabase audit events; lead trace includes every PS-required field and relevant retry/review/delivery history. |
 | PD-01 | Dashboard sections: Overview, Lead Management, Lead Intake and Settings; webhook configuration lives in Settings. |
+
+---
+
+### 22.1 Amendment log
+
+| Date | Change | Authority |
+|---|---|---|
+| 2026-12-02 | AD-19: the API host changes from Koyeb Free to Render Free, conditional on no payment method. HF Docker Spaces is excluded as a fallback. | Owner approval of PC-01 |
+| 2026-12-02 | §13.3 refinement: the worker is triggered with `workflow_dispatch` using a repository-scoped fine-grained token with **Actions: write** only, and no Contents: write. | Owner approval of PC-03 |
+| 2026-12-02 | §4.4 refinement within AD-11: the API makes the first webhook attempt after the delivery transaction commits, while the durable job, lease, worker recovery and retries are kept. | Owner approval of PC-02 |
+| 2026-12-02 | AD-03 clarification: one Gemini credential per project by default; never several keys from one project to get around a shared quota. | Owner approval of PC-04 |
+
+All other accepted decisions (AD-01 to AD-18, AD-20 to AD-30, PD-01) are unchanged. Implementation parameters, interpretations and owner decisions are recorded in `IMPLEMENTATION_PLAN.md` (§3–§5, §20, §22).
 
 ---
 
