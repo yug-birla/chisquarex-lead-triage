@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     gemini_model: str | None = None
     groq_api_key: SecretStr | None = None
     groq_model: str | None = None
+    gemini_rpm: float = 8.0  # ~80 % of the free-tier limit observed in AI Studio (DG-5)
+    groq_rpm: float = 20.0
+    gemini_thinking_budget: int | None = None  # only for models that support thinkingConfig
+    llm_call_timeout_s: float = 15.0
+    llm_sync_budget_s: float = 30.0
+    llm_worker_budget_s: float = 60.0
 
     # Webhook configuration mutation (AD-29).
     operator_secret: SecretStr | None = None
