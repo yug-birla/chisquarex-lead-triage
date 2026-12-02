@@ -54,3 +54,17 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Root cause:** Every submission that lost the `ON CONFLICT (fingerprint)` race inserted its `submissions` row first. The foreign key implicitly takes a `FOR KEY SHARE` lock on the canonical lead row. Each transaction *then* ran `SELECT ... FOR UPDATE` on that lead. Two transactions both holding the share lock and each waiting to upgrade is a classic lock-upgrade deadlock. In production, a duplicate burst (a CSV with repeated rows, or a client retry storm) would have failed intake with a 500 or a failed job.
 - **Fix:** Take `FOR UPDATE` on the canonical lead immediately after identifying it, before inserting the submission, so the lock order is the same for every transaction and no upgrade happens.
 - **Evidence:** The concurrency test fails before the fix and passes 5/5 consecutive runs after it (1 lead, 10 submissions, exactly 1 pipeline run).
+
+## 2026-12-03 IST — Cancelled worker left its job tasks running (found in review before the M9 tests ran)
+
+- **Symptom:** Design review of `Worker.run()`: when the run task is cancelled from outside, as `test_killed_worker_mid_job_is_recovered_without_duplicates` does, `_drain` never runs. The job tasks it spawned would keep running in the same process, and their lease heartbeats would keep renewing the lease that recovery is waiting for.
+- **Root cause:** In-flight jobs are independent `asyncio` tasks. Cancelling the parent does not cancel them.
+- **Fix:** `Worker.run()` catches `CancelledError`, cancels every in-flight job task, then re-raises. Leases then expire normally and the next run resumes from checkpoints. Completion is also fenced on `attempt_count`, so even a straggler from the same owner cannot complete a reclaimed job.
+- **Evidence:** `tests/integration/test_worker.py::test_killed_worker_mid_job_is_recovered_without_duplicates` and `::test_attempt_fencing_blocks_the_same_owner_after_it_reclaimed_its_own_job`, stable over 3 consecutive runs.
+
+## 2026-12-03 IST — Lead status hidden on phones in the overview table
+
+- **Symptom:** M9 visual QA at 390 px: the Overview "Recent leads" table showed Lead and Contact, and pushed Status (the routing outcome) off-screen inside the horizontal table scroller.
+- **Root cause:** The five desktop columns with 16 px cell padding exceed the phone panel width.
+- **Fix:** On screens up to 600 px wide, hide Contact and Intent (`.hide-sm`) and use 8 px cell padding. Lead, Status and Received now fit without scrolling. The full list is still available under Lead Management.
+- **Evidence:** Playwright at 390 px: table `scrollWidth` 294 = `clientWidth` 294, page `scrollWidth` = viewport. Screenshot `.playwright-mcp/m9/m9-after-overview-390.png`.
