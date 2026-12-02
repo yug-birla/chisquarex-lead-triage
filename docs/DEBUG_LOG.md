@@ -81,3 +81,30 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Symptom:** The local worker exited with `relation "app.worker_runs" does not exist`. `/api/ready` reported `migrations: pending 0001`.
 - **Root cause:** `.env`'s `DATABASE_URL` is the Supabase direct host, which has never been migrated (DG-2 is still blocked). The first launch used it by default. Only a readiness `SELECT` and one INSERT ran, and the INSERT failed, so nothing was written to Supabase.
 - **Fix:** Local servers and the worker run with `DATABASE_URL` overridden to the local `lead_triage_dev` database, as M8/M9 did. Supabase was not migrated, reset or modified.
+
+## 2026-12-03 IST — SSE stream slot leaked when the client left before the first byte (M11 issue, fixed in M12)
+
+- **Symptom:** Review of the M11 slot lifecycle. `GET /api/batches/{id}/events` took an in-memory stream slot (3 per IP, 20 in total) in the endpoint, but released it only in the stream generator's `finally`.
+- **Root cause:** An async generator's `finally` runs only if the generator has started. When the client was already gone and Starlette's first `send` (the response headers) failed, or when setup failed after the slot was taken, the generator never started. The slot was never returned, and after 3 such events one IP was locked out of progress streams until the API restarted.
+- **Fix:** `StreamSlots.lease()` returns a `SlotLease` whose `release()` is idempotent. It is released by the generator's `finally`, by a `StreamingResponse` subclass's `__call__` `finally` (which also closes the generator), and by an `except BaseException` around the setup code that runs after the slot is acquired.
+- **Evidence:** `tests/integration/test_batch_events.py::test_slot_released_when_client_left_before_headers_were_sent` and `::test_slot_released_when_setup_fails_after_acquire` fail against the pre-fix endpoint (verified by stashing the fix) and pass with it. Also covered: an immediate disconnect before the first event, a stream that raises, and idempotent release. The other 19 SSE tests are unchanged and pass.
+
+## 2026-12-03 IST — Lock-order deadlock between a stale and a new webhook attempt (found in review before the tests ran)
+
+- **Symptom:** Design review of `WebhookDeliveryService._record`. The first draft inserted the `webhook_attempts` row (an FK insert takes a KEY SHARE lock on the delivery) **before** locking the job. `_reserve` locks the job and then the delivery `FOR UPDATE`.
+- **Root cause:** Opposite lock order. A stale owner recording its result while a new owner reserves the next attempt would each hold one lock and wait for the other, and PostgreSQL would abort one of them with a deadlock.
+- **Fix:** `_record` now locks job → delivery (same order as `_reserve`) before appending the attempt row.
+- **Evidence:** `tests/integration/test_webhooks.py::test_stale_worker_cannot_overwrite_a_newer_result` runs exactly this interleaving: the lease is stolen while the first owner's request is in flight. Result: the thief's 200 stands, the stale owner's 500 is recorded as history, and the delivery, lead and job are untouched.
+
+## 2026-12-03 IST — Existing tests encoded "a qualified lead's delivery stays PENDING" (M12 semantics change)
+
+- **Symptom:** After the M12 wiring, 6 pre-M12 tests failed (`test_ingest`, 4 in `test_leads_api`, and `test_batches::test_fifty_row_mixed_file` once). They asserted that the AUTO_QUALIFIED lead's delivery stays `PENDING` with its job `QUEUED`.
+- **Root cause:** Not a regression. Before M12 nothing could attempt a delivery. With PC-02 the API now makes attempt 1 right after the response. In those test databases no destination is configured, which is non-retryable (plan §5.5), so the delivery correctly becomes `FAILED / WEBHOOK_NOT_CONFIGURED` and the lead's `lead_status` stays `AUTO_QUALIFIED`.
+- **Fix:** The assertions now check the real M12 outcome: one attempt `WEBHOOK_NOT_CONFIGURED`, delivery and job `FAILED`, `lead_status` unchanged, overview `webhook.failed = 1`, and the trace timeline shows "created" followed by a failed attempt (never "delivered"). `test_fifty_row_mixed_file` uses a worker without a webhook handler, so it never touches deliveries; it passed in isolation and in the next two full runs, so its single failure is recorded as an unexplained one-off.
+- **Evidence:** Full backend suite 632 → 633 passed after the change.
+
+## 2026-12-03 IST — Toggling webhook delivery forced the operator to re-type the secret URL (M12 UI review)
+
+- **Symptom:** `PUT /api/settings/webhook` required `url`, and the API never returns the full URL (it is redacted, because Discord and Slack URLs carry their token in the path). Disabling delivery would therefore have required pasting the destination again.
+- **Fix:** Omitting `url` keeps the saved destination; `null` still removes it. The UI sends only `{enabled}` when the URL field is empty.
+- **Evidence:** `test_put_without_url_keeps_the_saved_destination`; Vitest "toggles delivery without resending the destination URL".

@@ -125,7 +125,7 @@ function DeliveryBody({ entry }) {
       </div>
       <dl className="kv delivery-kv">
         <dt>Destination</dt>
-        <dd>{destination ? <span className="code">{destination}</span> : <span className="missing">Not attempted yet</span>}</dd>
+        <dd>{destination ? <span className="destination-url">{destination}</span> : <span className="missing">Not attempted yet</span>}</dd>
         <dt>Format</dt>
         <dd>{adapter ? ADAPTER_LABELS[adapter] : '—'}</dd>
         <dt>Event</dt>

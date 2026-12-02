@@ -153,7 +153,7 @@ export function WebhookDestination({ settings }) {
       <div className="destination">
         <span className="destination-dot" data-tone={state[1]} aria-hidden="true" />
         <div className="destination-text">
-          <span className="code destination-url">{settings.destination_redacted || 'No destination saved'}</span>
+          <span className="destination-url">{settings.destination_redacted || 'No destination saved'}</span>
           <span className="cell-muted">
             {settings.configured ? ADAPTER_LABELS[settings.adapter] || settings.adapter : 'Qualified leads cannot be delivered'}
             {settings.updated_at && ` · updated ${formatRelative(settings.updated_at)}`}
