@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Panel from '../components/Panel.jsx';
 import PipelineStrip from '../components/PipelineStrip.jsx';
@@ -8,6 +8,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States.jsx';
 import { getBatch, listBatches, uploadBatch } from '../lib/api.js';
 import { SOURCE_LABELS, formatDateTime, formatRelative, shortId } from '../lib/format.js';
 import { useApi } from '../lib/useApi.js';
+import { TERMINAL_STATUSES, rowList, useBatchStream } from '../lib/batchStream.js';
 
 // Mirrors the server limits (plan §5.2); the server re-validates everything.
 export const MAX_CSV_BYTES = 1024 * 1024;
@@ -22,7 +23,7 @@ export const BATCH_META = {
 };
 
 export const ROW_META = {
-  INVALID: { label: 'Invalid', tone: 'red' },
+  INVALID: { label: 'Invalid', tone: 'invalid' },
   QUEUED: { label: 'Queued', tone: 'grey' },
   PROCESSING: { label: 'Processing', tone: 'amber' },
   COMPLETED: { label: 'Completed', tone: 'lime' },
@@ -88,7 +89,10 @@ export default function BulkUpload() {
         <UploadPanel onUploaded={(id) => { openBatch(id); setRecentKey((k) => k + 1); }} />
         <FormatPanel />
       </div>
-      {batchId && <BatchDetail key={batchId} batchId={batchId} onClose={() => openBatch(null)} />}
+      {batchId && (
+        <BatchDetail key={batchId} batchId={batchId} onClose={() => openBatch(null)}
+          onFinished={() => setRecentKey((k) => k + 1)} />
+      )}
       <RecentBatches key={recentKey} activeId={batchId} onOpen={openBatch} />
     </>
   );
@@ -241,73 +245,140 @@ function FormatPanel() {
 
 // ---------------------------------------------------------------- batch detail
 
-function BatchDetail({ batchId, onClose }) {
-  const { data, error, loading, reload } = useApi((signal) => getBatch(batchId, { signal }), [batchId]);
+export const CONNECTION_META = {
+  connecting: { label: 'Connecting', tone: 'grey' },
+  live: { label: 'Live', tone: 'lime' },
+  reconnecting: { label: 'Reconnecting', tone: 'amber' },
+  closed: { label: 'Stream closed', tone: 'grey' },
+  unsupported: { label: 'Manual refresh', tone: 'grey' },
+};
 
-  if (!data) {
+/** Processed share of the valid rows, from server counters only. */
+export function batchProgress(b) {
+  const processed = b.completed_rows + b.failed_rows;
+  if (b.valid_rows === 0) return { processed, pct: b.status === 'COMPLETED' ? 100 : 0 };
+  return { processed, pct: Math.floor((processed / b.valid_rows) * 100) };
+}
+
+function BatchDetail({ batchId, onClose, onFinished }) {
+  const { state, connection, attempts, applyDetail } = useBatchStream(batchId);
+  const [refresh, setRefresh] = useState({ loading: false, error: null });
+  const batch = state.batch;
+  const rows = rowList(state);
+  const finishedRef = useRef(false);
+
+  const reload = useCallback(async () => {
+    setRefresh({ loading: true, error: null });
+    try {
+      applyDetail(await getBatch(batchId));
+      setRefresh({ loading: false, error: null });
+    } catch (error) {
+      setRefresh({ loading: false, error });
+    }
+  }, [batchId, applyDetail]);
+
+  // Without EventSource support the page still works from the REST API.
+  useEffect(() => {
+    if (connection === 'unsupported' && !batch && !refresh.loading && !refresh.error) reload();
+  }, [connection, batch, refresh.loading, refresh.error, reload]);
+
+  useEffect(() => {
+    if (batch && TERMINAL_STATUSES.has(batch.status) && !finishedRef.current) {
+      finishedRef.current = true;
+      onFinished?.();
+    }
+  }, [batch, onFinished]);
+
+  const actions = (
+    <div className="batch-actions">
+      <span className="conn" data-state={connection} role="status" aria-live="polite">
+        <span className="conn-dot" aria-hidden="true" />
+        {CONNECTION_META[connection].label}
+        {connection === 'reconnecting' && attempts > 0 && <span className="cell-muted"> · try {attempts}</span>}
+      </span>
+      <button type="button" className="btn btn-sm" onClick={reload} disabled={refresh.loading}>
+        {refresh.loading ? 'Refreshing…' : 'Refresh status'}
+      </button>
+      <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
+    </div>
+  );
+
+  if (!batch) {
     return (
-      <Panel title="Batch" className="batch-panel">
-        {error ? <ErrorState error={error} onRetry={reload} title="This batch could not be loaded" />
+      <Panel title={`Batch ${shortId(batchId)}`} actions={actions} className="batch-panel">
+        {refresh.error ? <ErrorState error={refresh.error} onRetry={reload} title="This batch could not be loaded" />
           : <LoadingState label="Loading batch" />}
       </Panel>
     );
   }
 
-  const active = data.status === 'QUEUED' || data.status === 'PROCESSING';
-  const done = data.completed_rows + data.failed_rows;
-  const actions = (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-      <button type="button" className="btn btn-sm" onClick={reload} disabled={loading}>
-        {loading ? 'Refreshing…' : 'Refresh status'}
-      </button>
-      <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-    </div>
-  );
+  const active = batch.status === 'QUEUED' || batch.status === 'PROCESSING';
+  const { processed, pct } = batchProgress(batch);
+  const waitingForWorker = batch.status === 'QUEUED' && batch.processing_rows === 0;
   return (
-    <Panel title={`Batch ${shortId(data.batch_id)}`} note={data.filename || 'Untitled file'}
+    <Panel title={`Batch ${shortId(batch.batch_id)}`} note={batch.filename || 'Untitled file'}
       actions={actions} className="batch-panel">
-      <div className="batch-head">
-        <Badge meta={BATCH_META} value={data.status} />
-        <span className="cell-muted">
-          Uploaded {formatDateTime(data.created_at)}
-          {data.completed_at && ` · finished ${formatRelative(data.completed_at)}`}
-        </span>
-      </div>
-      {error && <p className="field-error" role="alert">Refresh failed: {error.message}</p>}
+      <dl className="batch-meta">
+        <div><dt>Batch ID</dt><dd><code className="batch-id">{batch.batch_id}</code></dd></div>
+        <div><dt>File</dt><dd className="cell-clip" title={batch.filename || ''}>{batch.filename || 'Untitled file'}</dd></div>
+        <div><dt>Uploaded</dt><dd>{batch.created_at ? formatDateTime(batch.created_at) : '—'}</dd></div>
+        <div><dt>Status</dt><dd><Badge meta={BATCH_META} value={batch.status} />
+          {batch.completed_at && <span className="cell-muted"> · finished {formatRelative(batch.completed_at)}</span>}</dd></div>
+      </dl>
+      {refresh.error && <p className="field-error" role="alert">Refresh failed: {refresh.error.message}</p>}
 
-      {data.status === 'FAILED' ? (
+      {batch.status === 'FAILED' ? (
         <div className="state" data-tone="error">
-          <p className="state-title">The file was rejected ({data.error_code})</p>
-          <p>{data.error_message}</p>
+          <p className="state-title">The file was rejected ({batch.error_code})</p>
+          <p>{batch.error_message}</p>
           <p className="cell-muted">No rows were created and nothing was processed.</p>
         </div>
       ) : (
         <>
+          <div className="progress-block">
+            <div className="progress-head">
+              <span className="progress-pct num" data-testid="progress-pct">{pct}%</span>
+              <span className="cell-muted">
+                {processed} of {batch.valid_rows} valid row{batch.valid_rows === 1 ? '' : 's'} processed
+                {batch.invalid_rows > 0 && ` · ${batch.invalid_rows} invalid skipped`}
+              </span>
+            </div>
+            <div className="progress" role="progressbar" aria-label="Batch progress"
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} data-active={active || undefined}>
+              <span className="progress-fill" style={{ width: `${pct}%` }} />
+            </div>
+            {waitingForWorker && (
+              <p className="field-hint working" role="status">
+                <span className="spinner" aria-hidden="true" />
+                Queued · waiting for the background worker to start (this can take up to a minute).
+              </p>
+            )}
+          </div>
           <div className="stats batch-stats">
-            <StatCard label="Rows" value={data.total_rows} meta={`${data.valid_rows} valid`} />
-            <StatCard label="Completed" value={data.completed_rows} tone="lime"
-              meta={`${data.duplicate_rows} duplicate${data.duplicate_rows === 1 ? '' : 's'}`} />
-            <StatCard label="In queue" value={data.queued_rows + data.processing_rows} tone="amber"
-              meta={`${data.processing_rows} processing now`} />
-            <StatCard label="Failed" value={data.failed_rows} tone="red" />
-            <StatCard label="Invalid" value={data.invalid_rows} tone="red" meta="Skipped, not processed" />
+            <StatCard label="Total rows" value={batch.total_rows} meta={`${batch.valid_rows} valid`} />
+            <StatCard label="Completed" value={batch.completed_rows} tone="lime" />
+            <StatCard label="Processing" value={batch.processing_rows} tone="amber" meta="Now" />
+            <StatCard label="Pending" value={batch.queued_rows} meta="Queued" />
+            <StatCard label="Failed" value={batch.failed_rows} tone="red" meta="After retries" />
+            <StatCard label="Invalid" value={batch.invalid_rows} tone="red" meta="Skipped, not processed" />
+            <StatCard label="Duplicates" value={batch.duplicate_rows} meta="Linked to existing lead" />
           </div>
           <div style={{ margin: '16px 0' }}>
-            <PipelineStrip total={data.total_rows} segments={[
-              { label: 'Completed', value: data.completed_rows, color: 'var(--lime)' },
-              { label: 'Processing', value: data.processing_rows, color: 'var(--amber)' },
-              { label: 'Queued', value: data.queued_rows, color: 'var(--rule-strong)' },
-              { label: 'Failed', value: data.failed_rows, color: 'var(--red)' },
-              { label: 'Invalid', value: data.invalid_rows, color: 'rgba(240, 100, 100, 0.45)' },
+            <PipelineStrip total={batch.total_rows} segments={[
+              { label: 'Completed', value: batch.completed_rows, color: 'var(--lime)' },
+              { label: 'Processing', value: batch.processing_rows, color: 'var(--amber)' },
+              { label: 'Pending', value: batch.queued_rows, color: 'var(--rule-strong)' },
+              { label: 'Failed', value: batch.failed_rows, color: 'var(--red)' },
+              { label: 'Invalid', value: batch.invalid_rows, color: 'rgba(240, 100, 100, 0.45)' },
             ]} />
           </div>
-          {active && (
+          {connection === 'reconnecting' && active && (
             <p className="field-hint" role="status">
-              {done} of {data.valid_rows} valid rows finished. Rows are processed by the background
-              worker; select Refresh status to load the latest state.
+              Connection to live updates was interrupted. Reconnecting and resuming from the last
+              received event; processing continues on the server.
             </p>
           )}
-          <BatchRows rows={data.rows} />
+          <BatchRows rows={rows} />
         </>
       )}
     </Panel>
@@ -329,10 +400,10 @@ function BatchRows({ rows }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.batch_row_id}>
+            <tr key={r.row_number} data-row-status={r.status}>
               <td className="num">
                 {r.row_number}
-                <span className="cell-muted row-line">line {r.line_number}</span>
+                {r.line_number && <span className="cell-muted row-line">line {r.line_number}</span>}
               </td>
               <td className="row-message">
                 <span className="cell-muted">
@@ -352,11 +423,17 @@ function BatchRows({ rows }) {
                   </span>
                 ) : null}
                 {r.error_code && (
-                  <span className={r.status === 'QUEUED' ? 'row-error row-error-soft' : 'row-error'}>
+                  <span className={r.status === 'QUEUED' ? 'row-error row-error-soft'
+                    : r.status === 'INVALID' ? 'row-error row-error-invalid' : 'row-error'}>
+                    <span className="row-error-kind">
+                      {r.status === 'INVALID' ? 'Validation' : r.status === 'QUEUED' ? 'Will retry' : 'Processing'}
+                    </span>
                     <strong>{r.error_code}</strong> {r.error_message || ROW_ERROR_TEXT[r.error_code] || ''}
                   </span>
                 )}
-                {!r.lead_id && !r.error_code && <span className="cell-muted">Waiting for the worker</span>}
+                {!r.lead_id && !r.error_code && (
+                  <span className="cell-muted">{r.status === 'PROCESSING' ? 'Processing…' : 'Waiting for the worker'}</span>
+                )}
               </td>
             </tr>
           ))}

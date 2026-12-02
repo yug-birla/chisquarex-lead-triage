@@ -118,10 +118,10 @@ describe('Bulk CSV upload', () => {
     expect(within(rows[2]).getByText('Invalid')).toBeInTheDocument();
     expect(within(rows[2]).getByText('INVALID_SOURCE')).toBeInTheDocument();
     expect(within(rows[3]).getByText('Waiting for the worker')).toBeInTheDocument();
-    expect(within(panel).getByText('2 of 3 valid rows finished.', { exact: false })).toBeInTheDocument();
+    expect(within(panel).getByText('2 of 3 valid rows processed', { exact: false })).toBeInTheDocument();
     // Counters come straight from the API.
     expect(within(panel).getByRole('img').getAttribute('aria-label')).toBe(
-      'Completed: 2, Processing: 0, Queued: 1, Failed: 0, Invalid: 1',
+      'Completed: 2, Processing: 0, Pending: 1, Failed: 0, Invalid: 1',
     );
   });
 
@@ -136,12 +136,12 @@ describe('Bulk CSV upload', () => {
       '/api/batches': () => list(),
     });
     renderPage(`/intake?tab=csv&batch=${BATCH_ID}`);
-    expect(await screen.findByText(/2 of 3 valid rows finished/)).toBeInTheDocument();
+    expect(await screen.findByText(/2 of 3 valid rows processed/)).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(calls.filter((c) => c.url.pathname.endsWith(BATCH_ID))).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
     await waitFor(() => expect(screen.getAllByText('Completed').length).toBeGreaterThan(1));
-    expect(screen.queryByText(/valid rows finished/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('progress-pct')).toHaveTextContent('100%');
   });
 
   it('explains a rejected file and queues nothing', async () => {
