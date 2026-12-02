@@ -122,3 +122,15 @@ export function exportUrl(params) {
 }
 
 export { withQuery };
+
+// ---------------------------------------------------------------- CSV batches (plan §7.3)
+
+export function uploadBatch(file, options = {}) {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  return apiFetch('/api/batches', { method: 'POST', body: form, timeoutMs: 60000, ...options });
+}
+
+export const listBatches = (params, options) => apiFetch(withQuery('/api/batches', params), options);
+export const getBatch = (id, options) =>
+  apiFetch(`/api/batches/${encodeURIComponent(id)}`, options);

@@ -5,6 +5,7 @@ import KeyValue from '../components/KeyValue.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import Panel from '../components/Panel.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
+import BulkUpload from './BulkUpload.jsx';
 import { ingestLead } from '../lib/api.js';
 import { API_BASE_URL } from '../lib/config.js';
 import {
@@ -44,26 +45,31 @@ export const PRESETS = [
 
 const SOURCES = Object.entries(SOURCE_LABELS);
 
+const TABS = [['single', 'Single lead'], ['csv', 'Bulk CSV upload'], ['api', 'Public API']];
+
 const titleCase = (v) => (v ? v.charAt(0) + v.slice(1).toLowerCase() : v);
 
 export default function LeadIntakePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get('tab') === 'api' ? 'api' : 'single';
+  const requested = searchParams.get('tab');
+  const tab = TABS.some(([value]) => value === requested) ? requested : 'single';
   return (
     <>
       <PageHeader
         title="Lead intake"
-        description="Paste an inquiry to extract, verify and route it now, or send leads from your own systems through the public API."
+        description="Paste an inquiry to extract, verify and route it now, upload a CSV of many leads, or send leads from your own systems through the public API."
       />
       <div className="tabs" role="tablist" aria-label="Intake method">
-        {[['single', 'Single lead'], ['api', 'Public API']].map(([value, label]) => (
+        {TABS.map(([value, label]) => (
           <button key={value} type="button" role="tab" className="tab" aria-selected={tab === value}
             onClick={() => setSearchParams(value === 'single' ? {} : { tab: value })}>
             {label}
           </button>
         ))}
       </div>
-      {tab === 'single' ? <SingleLead /> : <ApiIntegration />}
+      {tab === 'single' && <SingleLead />}
+      {tab === 'csv' && <BulkUpload />}
+      {tab === 'api' && <ApiIntegration />}
     </>
   );
 }

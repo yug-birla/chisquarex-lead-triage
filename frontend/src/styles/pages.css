@@ -405,3 +405,257 @@
   .detail-cols > .stack { display: contents; }
   .detail-cols .late-sm { order: 1; }
 }
+
+/* ---------------------------------------------------------------- bulk CSV upload (M10) */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 180px;
+  padding: var(--space-5);
+  text-align: center;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 10px, rgba(198, 255, 0, 0.025) 10px 11px),
+    var(--ink);
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.dropzone:hover,
+.dropzone[data-active='true'] {
+  border-color: var(--lime);
+}
+
+.dropzone[data-active='true'] {
+  background-color: var(--lime-tint);
+}
+
+.dropzone:focus-within {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+.dropzone-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 56px;
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--lime);
+  border: 1px solid rgba(198, 255, 0, 0.45);
+  border-radius: var(--radius-sm);
+  clip-path: polygon(0 0, 70% 0, 100% 22%, 100% 100%, 0 100%);
+}
+
+.dropzone-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dropzone-hint {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.dropzone-link {
+  color: var(--lime);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.file-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--lime);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-code);
+  font-size: var(--fs-sm);
+}
+
+.file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.columns-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.columns-list > div {
+  padding: var(--space-3);
+  background: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+}
+
+.columns-list dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 4px;
+}
+
+.columns-list code {
+  font-family: var(--font-code);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.columns-list dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.format-rules {
+  margin: var(--space-4) 0 0;
+  padding-left: 18px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.format-rules li + li {
+  margin-top: 4px;
+}
+
+.batch-panel {
+  margin-top: var(--space-5);
+}
+
+.batch-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+
+.batch-stats {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+}
+
+.batch-rows {
+  margin-top: var(--space-4);
+  max-height: 560px;
+  overflow: auto;
+}
+
+.batch-rows thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.row-line {
+  display: block;
+  font-size: var(--fs-xs);
+}
+
+.row-message {
+  max-width: 420px;
+}
+
+.row-message > span {
+  display: block;
+}
+
+.row-message .cell-muted {
+  font-size: var(--fs-xs);
+}
+
+.row-result {
+  min-width: 220px;
+}
+
+.row-lead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.row-error {
+  display: block;
+  font-size: var(--fs-sm);
+  color: var(--red);
+}
+
+.row-error strong {
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.row-error-soft {
+  color: var(--amber);
+}
+
+.link-button {
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--lime);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+tr[data-active='true'] td {
+  background: var(--lime-tint);
+}
+
+@media (max-width: 600px) {
+  .dropzone {
+    min-height: 140px;
+    padding: var(--space-4);
+  }
+  .row-message {
+    max-width: 180px;
+  }
+  .row-result {
+    min-width: 0;
+  }
+}
+
+/* Phones: each CSV row becomes a compact card so the result and error stay visible. */
+@media (max-width: 600px) {
+  .batch-rows thead { display: none; }
+  .batch-rows table, .batch-rows tbody { display: block; }
+  .batch-rows tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px var(--space-3);
+    padding: var(--space-3) var(--space-2);
+    border-bottom: 1px solid var(--rule);
+  }
+  .batch-rows td { display: block; padding: 0 !important; border: 0 !important; }
+  .batch-rows .row-message { max-width: none; }
+  .batch-rows .row-result { grid-column: 1 / -1; }
+  .batch-rows .row-line { display: inline; margin-left: 4px; }
+}

@@ -68,3 +68,16 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Root cause:** The five desktop columns with 16 px cell padding exceed the phone panel width.
 - **Fix:** On screens up to 600 px wide, hide Contact and Intent (`.hide-sm`) and use 8 px cell padding. Lead, Status and Received now fit without scrolling. The full list is still available under Lead Management.
 - **Evidence:** Playwright at 390 px: table `scrollWidth` 294 = `clientWidth` 294, page `scrollWidth` = viewport. Screenshot `.playwright-mcp/m9/m9-after-overview-390.png`.
+
+## 2026-12-03 IST — CSV format table clipped and row results hidden on phones (M10 visual QA)
+
+- **Symptom:** At 1440 px the "CSV format" side panel's three-column table was clipped (the Rules column was cut off). At 390 px the batch row table was 452 px wide inside a 277 px scroller, so the Result column (lead link, routing status, row error) was off-screen.
+- **Root cause:** A table was used in a narrow side column. The four-column row table has no phone layout.
+- **Fix:** The column reference is now a stacked list with Required/Optional tags. Below 600 px each batch row is shown as a card (row number, message and status on the first line; result and error underneath).
+- **Evidence:** Playwright at 390 px: `.batch-rows` scrollWidth 277 = clientWidth 277; page scrollWidth equals the viewport. Screenshots in `.playwright-mcp/m10/`.
+
+## 2026-12-03 IST — Local launch pointed at an unmigrated Supabase database
+
+- **Symptom:** The local worker exited with `relation "app.worker_runs" does not exist`. `/api/ready` reported `migrations: pending 0001`.
+- **Root cause:** `.env`'s `DATABASE_URL` is the Supabase direct host, which has never been migrated (DG-2 is still blocked). The first launch used it by default. Only a readiness `SELECT` and one INSERT ran, and the INSERT failed, so nothing was written to Supabase.
+- **Fix:** Local servers and the worker run with `DATABASE_URL` overridden to the local `lead_triage_dev` database, as M8/M9 did. Supabase was not migrated, reset or modified.

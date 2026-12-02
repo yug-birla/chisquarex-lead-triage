@@ -37,3 +37,5 @@ Not verified live: real daily-quota exhaustion. Triggering it would burn the eva
 ## Deployments
 
 _None yet._
+
+- 2026-12-03 (M10): local API (port 8010), Vite dev server (port 5180) and `python -m app.jobs.worker` against local `lead_triage_dev` with production wiring (Gemini, live DNS via 1.1.1.1/8.8.8.8, live HTTP). `sample-leads.csv` (3 PS rows): Northstar → AUTO_QUALIFIED, spam → REJECTED, billing → NEEDS_REVIEW, batch COMPLETED. A 6-row mixed file gave 3 invalid rows (INVALID_SOURCE, INVALID_RAW_TEXT, MALFORMED_ROW) and 3 completed rows, 2 of them duplicates linked to existing leads. A missing-header file returned 400 CSV_MISSING_HEADERS with no rows. Local only, **not a deployment**.
