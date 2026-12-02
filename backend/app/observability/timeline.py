@@ -19,6 +19,9 @@ _STAGE_ORDER = {
 }  # fmt: skip
 
 
+_CHANNELS = {"API": "the API", "FORM": "web form", "CSV": "CSV upload"}
+
+
 def _item(at, stage, status: ItemStatus, title, detail=None, **meta) -> dict[str, Any]:
     return {"at": at, "stage": stage, "status": status, "title": title, "detail": detail, **meta}
 
@@ -35,7 +38,7 @@ def build_timeline(trace: dict[str, Any]) -> list[dict[str, Any]]:
                 sub["received_at"],
                 "intake",
                 "completed",
-                f"Submission received via {sub['channel'].lower()}",
+                f"Submission received via {_CHANNELS.get(sub['channel'], sub['channel'])}",
                 origin,
                 submission_id=sub["id"],
             )

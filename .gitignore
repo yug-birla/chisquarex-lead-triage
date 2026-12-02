@@ -31,3 +31,6 @@ coverage/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local browser QA artifacts
+.playwright-mcp/
