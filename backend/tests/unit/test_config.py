@@ -7,6 +7,13 @@ POOLER = "postgresql://app.ref:pw@aws-0-us-east-1.pooler.supabase.com:5432/postg
 SECRET = "s" * 32
 
 
+@pytest.fixture(autouse=True)
+def isolated_env(monkeypatch):
+    """Settings read the process environment; CI sets APP_ENV=test, so isolate every field."""
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
 def prod(**overrides):
     values = {
         "app_env": "prod",

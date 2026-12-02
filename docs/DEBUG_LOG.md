@@ -19,3 +19,10 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Root cause:** Pydantic includes `input_value` (the whole raw settings input, before `SecretStr` wrapping) in validation error messages for model-level validators. On a misconfigured deploy, the startup traceback in the Render or GitHub Actions logs would have exposed `OPERATOR_SECRET`, the database URL password or LLM keys.
 - **Fix:** Set `hide_input_in_errors=True` on the `Settings` model config. Error messages still name the failing setting but no longer echo any input.
 - **Evidence:** `backend/tests/unit/test_config.py::test_secrets_never_appear_in_repr_or_errors` (fails before the fix, passes after it).
+
+## 2026-12-02 15:14 IST — Config test passed locally but failed in GitHub Actions CI
+
+- **Symptom:** The first GitHub Actions run (`f67e53f`) failed at `pytest`. Reproduced under `python:3.12-slim` with CI's environment: `test_dev_defaults_need_no_secrets` asserted `app_env == "dev"` but got `"test"`.
+- **Root cause:** `Settings` reads the process environment. The CI workflow sets `APP_ENV=test` for the integration database, so the "defaults" test was really testing the runner's environment. Locally the variable was unset, which hid the problem.
+- **Fix:** An autouse fixture in `tests/unit/test_config.py` removes every `Settings` field's environment variable, so config tests are hermetic.
+- **Evidence:** Same suite under Python 3.12 with `APP_ENV=test`: 193 passed.
