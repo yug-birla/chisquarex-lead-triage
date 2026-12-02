@@ -898,7 +898,7 @@ def test_put_rejects_unsafe_or_invalid_urls(db_url, harness, receiver, url, code
     "body",
     [
         {"url": "https://webhook.site/x"},
-        {"enabled": True},
+        {"url": None},
         {"url": None, "enabled": "yes"},
         {"url": None, "enabled": True, "secret": "x"},
         [1],
@@ -908,6 +908,20 @@ def test_put_validates_the_body(db_url, harness, receiver, body):
     with make_client(db_url, harness, local_sender(receiver.port)) as client:
         r = put(client, body)
     assert r.status_code == 400
+
+
+def test_put_without_url_keeps_the_saved_destination(db_url, harness, receiver):
+    with make_client(db_url, harness, local_sender(receiver.port)) as client:
+        assert (
+            put(client, {"url": "https://webhook.site/abc-1234", "enabled": True}).status_code
+            == 200
+        )
+        r = put(client, {"enabled": False})
+    assert r.status_code == 200 and r.json()["enabled"] is False
+    assert r.json()["destination_redacted"] == "https://webhook.site/…1234"
+    assert query(db_url, "SELECT url, enabled FROM app.webhook_configs") == [
+        ("https://webhook.site/abc-1234", False)
+    ]
 
 
 def test_put_without_server_secret_is_unavailable(db_url, harness, receiver):

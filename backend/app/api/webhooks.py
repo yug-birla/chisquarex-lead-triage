@@ -38,7 +38,9 @@ SECRET_HEADER = "x-operator-secret"  # noqa: S105 - a header name, not a secret
 
 class WebhookSettingsUpdate(BaseModel):
     url: str | None = Field(
-        description="https:// destination on port 443 with a public host, or null to remove it",
+        default=None,
+        description="https:// destination on port 443 with a public host; null removes it; "
+        "omit the field to keep the saved destination (e.g. to only toggle 'enabled')",
         examples=["https://webhook.site/your-unique-id"],
     )
     enabled: bool = Field(description="Deliver qualified leads to the destination")
@@ -161,7 +163,10 @@ def _check_operator_secret(request: Request, services: PipelineServices) -> None
     raise ApiError("OPERATOR_SECRET_INVALID", "The operator secret is not valid.", 403)
 
 
-def _parse_update(raw: bytes) -> tuple[str | None, bool]:
+_KEEP = object()  # "url" omitted: keep the saved destination (e.g. only toggling enabled)
+
+
+def _parse_update(raw: bytes) -> tuple[Any, bool]:
     try:
         body = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -171,21 +176,16 @@ def _parse_update(raw: bytes) -> tuple[str | None, bool]:
     extra = sorted(set(body) - {"url", "enabled"})
     if extra:
         raise ApiError(
-            "VALIDATION_ERROR",
-            f"Unknown field(s): {', '.join(extra)}.",
-            400,
+            "VALIDATION_ERROR", f"Unknown field(s): {', '.join(extra)}.", 400,
             details={"fields": extra},
-        )
-    if "url" not in body or "enabled" not in body:
+        )  # fmt: skip
+    if not isinstance(body.get("enabled"), bool):
         raise ApiError(
-            "VALIDATION_ERROR",
-            "Both 'url' (string or null) and 'enabled' (boolean) are required.",
-            400,
-        )
-    if not isinstance(body["enabled"], bool):
-        raise ApiError(
-            "VALIDATION_ERROR", "'enabled' must be a boolean.", 400, details={"field": "enabled"}
-        )
+            "VALIDATION_ERROR", "'enabled' (boolean) is required.", 400,
+            details={"field": "enabled"},
+        )  # fmt: skip
+    if "url" not in body:
+        return _KEEP, body["enabled"]
     url = body["url"]
     if url is not None and not isinstance(url, str):
         raise ApiError(
@@ -243,7 +243,12 @@ async def put_webhook_settings(request: Request) -> dict[str, Any]:
         raise _rate_limited(retry, "Too many settings changes; try again shortly.")
     _check_operator_secret(request, services)  # before reading the body: nothing leaks
     url, enabled = _parse_update(await request.body())
-    if url is not None:
+    if url is _KEEP:
+        async with services.db.connection() as conn:
+            cur = await conn.execute("SELECT url FROM app.webhook_configs WHERE id = 1")
+            row = await cur.fetchone()
+        url = row[0] if row else None
+    elif url is not None:
         try:
             url = await validate_destination(url, resolver=services.webhook_resolver)
         except DestinationError as exc:
