@@ -209,11 +209,14 @@ async def put_webhook_settings(request: Request) -> dict[str, Any]:
     if not allowed:
         raise _rate_limited(retry, "Too many settings changes; try again shortly.")
     principal = principal_of(request)
-    if not principal.is_owner:  # before reading the body: nothing leaks
+    # Customer workspaces: owner only. The public evaluation workspace keeps the assignment's
+    # configurable webhook; RLS confines that write to the evaluation workspace's own row.
+    if not (principal.is_owner or principal.kind == "public"):  # before reading the body
         raise ApiError(
             "WORKSPACE_OWNER_REQUIRED", "Only the workspace owner can change webhook settings.", 403
         )
     url, enabled = _parse_update(await request.body())
+    label = principal.email or ("evaluation" if principal.kind == "public" else "owner")
     if url is _KEEP:
         async with services.db.connection() as conn:
             cur = await conn.execute(
@@ -234,7 +237,7 @@ async def put_webhook_settings(request: Request) -> dict[str, Any]:
             " VALUES (%s, %s, %s, now()) ON CONFLICT (workspace_id) DO UPDATE SET"
             " url = EXCLUDED.url, enabled = EXCLUDED.enabled,"
             " updated_by_label = EXCLUDED.updated_by_label, updated_at = now()",
-            (url, enabled, principal.email or "owner"),
+            (url, enabled, label),
         )
         await write_audit(
             conn,

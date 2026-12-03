@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 import { DownloadIcon, SearchIcon } from '../components/Icons.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -69,7 +70,7 @@ export default function LeadManagementPage() {
               </EmptyState>
             ) : (
               <EmptyState title="No leads yet"
-                action={<Link className="btn btn-primary" to="/intake">Submit a lead</Link>}>
+                action={<AppLink className="btn btn-primary" to="/intake">Submit a lead</AppLink>}>
                 Leads from the intake form, CSV uploads and the public API appear here.
               </EmptyState>
             )
@@ -176,9 +177,9 @@ function LeadTable({ items, busy }) {
           {items.map((lead) => (
             <tr key={lead.lead_id}>
               <td>
-                <Link className="cell-id" to={`/leads/${lead.lead_id}`} title={lead.lead_id}>
+                <AppLink className="cell-id" to={`/leads/${lead.lead_id}`} title={lead.lead_id}>
                   {shortId(lead.lead_id)}
-                </Link>
+                </AppLink>
               </td>
               <td className="cell-clip">
                 <span className="cell-strong">{lead.contact_name || '—'}</span>
@@ -190,9 +191,9 @@ function LeadTable({ items, busy }) {
               <td><StatusBadge value={lead.status} /></td>
               <td className="cell-muted num">{formatDateTime(lead.created_at)}</td>
               <td>
-                <Link className="btn btn-sm btn-ghost" to={`/leads/${lead.lead_id}`}>
+                <AppLink className="btn btn-sm btn-ghost" to={`/leads/${lead.lead_id}`}>
                   View<span className="visually-hidden"> lead {shortId(lead.lead_id)}</span>
-                </Link>
+                </AppLink>
               </td>
             </tr>
           ))}
@@ -235,7 +236,7 @@ function ReviewQueueTable({ items, busy }) {
             return (
               <tr key={lead.lead_id}>
                 <td data-label="Lead">
-                  <Link className="cell-id" to={`/leads/${lead.lead_id}`} title={lead.lead_id}>{shortId(lead.lead_id)}</Link>
+                  <AppLink className="cell-id" to={`/leads/${lead.lead_id}`} title={lead.lead_id}>{shortId(lead.lead_id)}</AppLink>
                 </td>
                 <td className="cell-clip" data-label="Contact">
                   <span className="cell-strong">{lead.contact_name || '—'}</span>
@@ -256,9 +257,9 @@ function ReviewQueueTable({ items, busy }) {
                 </td>
                 <td className="cell-muted num" data-label="Submitted">{formatDateTime(lead.created_at)}</td>
                 <td>
-                  <Link className="btn btn-sm btn-primary" to={`/leads/${lead.lead_id}`}>
+                  <AppLink className="btn btn-sm btn-primary" to={`/leads/${lead.lead_id}`}>
                     Review<span className="visually-hidden"> lead {shortId(lead.lead_id)}</span>
-                  </Link>
+                  </AppLink>
                 </td>
               </tr>
             );

@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 
 export default function PageHeader({ title, description, crumbs, actions, children }) {
   return (
@@ -8,7 +8,7 @@ export default function PageHeader({ title, description, crumbs, actions, childr
           <nav className="crumbs" aria-label="Breadcrumb">
             {crumbs.map((c, i) => (
               <span key={c.label}>
-                {c.to ? <Link to={c.to}>{c.label}</Link> : <span aria-current="page">{c.label}</span>}
+                {c.to ? <AppLink to={c.to}>{c.label}</AppLink> : <span aria-current="page">{c.label}</span>}
                 {i < crumbs.length - 1 && <span aria-hidden="true"> / </span>}
               </span>
             ))}

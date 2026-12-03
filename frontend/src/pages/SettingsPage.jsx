@@ -4,6 +4,7 @@ import { ErrorState, LoadingState } from '../components/States.jsx';
 import WebhookSettings from '../components/WebhookSettings.jsx';
 import { IngestKeysPanel, MembersPanel } from '../components/WorkspacePanel.jsx';
 import { useAuth } from '../lib/auth.jsx';
+import { useMode } from '../lib/mode.jsx';
 import { getReadiness, getWebhookSettings } from '../lib/api.js';
 import { API_BASE_URL } from '../lib/config.js';
 import { useApi } from '../lib/useApi.js';
@@ -19,13 +20,17 @@ export default function SettingsPage() {
   const ready = useApi((signal) => getReadiness({ signal }), []);
   const webhook = useApi((signal) => getWebhookSettings({ signal }), []);
   const auth = useAuth();
+  const { mode } = useMode();
+  const isPublic = mode === 'public';
   return (
     <>
-      <PageHeader title="Settings" description="Your workspace, its members and ingest keys, outbound webhook delivery, and the live status of the services this dashboard depends on." />
+      <PageHeader title="Settings" description={isPublic
+        ? 'Outbound webhook delivery for the shared evaluation workspace, and the live status of the services this dashboard depends on.'
+        : 'Your workspace, its members and ingest keys, outbound webhook delivery, and the live status of the services this dashboard depends on.'} />
       <div className="grid">
-        <MembersPanel />
-        <IngestKeysPanel />
-        <WebhookSettings query={webhook} canEdit={auth.workspace?.role === 'owner'} />
+        {!isPublic && <MembersPanel />}
+        {!isPublic && <IngestKeysPanel />}
+        <WebhookSettings query={webhook} canEdit={isPublic || auth.workspace?.role === 'owner'} />
         <Panel title="System status" className="span-7"
           actions={<button type="button" className="btn btn-sm" onClick={ready.reload}>Check again</button>}>
           {ready.error && <ErrorState error={ready.error} onRetry={ready.reload} />}

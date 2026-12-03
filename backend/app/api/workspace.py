@@ -179,7 +179,7 @@ async def revoke_ingest_key(key_id: UUID, request: Request) -> dict[str, Any]:
 @router.post("/batches/{batch_id}/stream-ticket")
 async def stream_ticket(batch_id: UUID, request: Request) -> dict[str, Any]:
     principal = principal_of(request)
-    if principal.kind != "user":
+    if principal.kind not in ("user", "public"):
         raise ApiError("FORBIDDEN", "Sign in to follow batch progress.", 403)
     async with _db(request).connection() as conn:
         cur = await conn.execute("SELECT 1 FROM app.batches WHERE id = %s", (batch_id,))

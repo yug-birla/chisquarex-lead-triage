@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 import { BackIcon, CheckIcon, CrossIcon } from '../components/Icons.jsx';
 import KeyValue from '../components/KeyValue.jsx';
 import PageHeader from '../components/PageHeader.jsx';
@@ -59,9 +60,9 @@ export default function LeadDetailPage() {
           error={notFound ? { message: 'Check the link or open the lead from the list.' } : lead.error}
           onRetry={notFound ? undefined : lead.reload}
         />
-        <Link to="/leads" className="btn" style={{ alignSelf: 'flex-start' }}>
+        <AppLink to="/leads" className="btn" style={{ alignSelf: 'flex-start' }}>
           <BackIcon size={16} /> Back to leads
-        </Link>
+        </AppLink>
       </>
     );
   }
@@ -81,9 +82,9 @@ export default function LeadDetailPage() {
         }
         description={`${subtitle ? `${subtitle}. ` : ''}Received ${formatFullDateTime(data.created_at)} by ${data.channel === 'FORM' ? 'web form' : data.channel === 'CSV' ? 'CSV upload' : 'API'}, source ${SOURCE_LABELS[data.source] || data.source}.`}
         actions={
-          <Link to="/leads" className="btn">
+          <AppLink to="/leads" className="btn">
             <BackIcon size={16} /> All leads
-          </Link>
+          </AppLink>
         }
       />
 

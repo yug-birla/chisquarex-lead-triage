@@ -24,6 +24,7 @@ from app.observability.logging import configure_logging
 from app.orchestration.services import PipelineServices, build_production_services
 from app.persistence.db import Database
 from app.security.auth import TokenVerifier, supabase_verifier
+from app.security.ratelimit import SlidingWindowLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,10 @@ def create_app(
         else None
     )
     app.state.stream_tickets = StreamTickets()
+    # M15.1 public evaluation mode: the workspace id is resolved from the database (kind
+    # 'evaluation') on first anonymous use and cached; anonymous traffic is capped per IP.
+    app.state.evaluation_workspace_id = None
+    app.state.public_limiter = SlidingWindowLimiter(settings.public_requests_per_minute, 60)
 
     install_error_handlers(app)
     app.add_middleware(AuthMiddleware, get_state=lambda: app.state)

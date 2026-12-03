@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import Panel from '../components/Panel.jsx';
 import PipelineStrip from '../components/PipelineStrip.jsx';
@@ -33,9 +33,9 @@ export default function OverviewPage() {
             <button type="button" className="btn" onClick={reload} disabled={loading}>
               Refresh
             </button>
-            <Link to="/intake" className="btn btn-primary">
+            <AppLink to="/intake" className="btn btn-primary">
               Submit a lead
-            </Link>
+            </AppLink>
           </>
         }
       />
@@ -55,9 +55,9 @@ function OverviewBody({ data }) {
       <EmptyState
         title="No leads yet"
         action={
-          <Link to="/intake" className="btn btn-primary">
+          <AppLink to="/intake" className="btn btn-primary">
             Submit the first lead
-          </Link>
+          </AppLink>
         }
       >
         Submit a message on the intake page or send one to POST /api/ingest. Results appear here
@@ -107,7 +107,7 @@ function OverviewBody({ data }) {
 
       <div className="grid">
         <Panel title="Recent leads" className="span-8"
-          actions={<Link to="/leads" className="btn btn-sm btn-ghost">View all leads</Link>}>
+          actions={<AppLink to="/leads" className="btn btn-sm btn-ghost">View all leads</AppLink>}>
           <RecentLeads leads={data.recent_leads} />
         </Panel>
         <div className="span-4 side-stack">
@@ -142,7 +142,7 @@ function OverviewBody({ data }) {
                   <span>
                     {EVENT_TEXT[f.event_type] || f.event_type.replace(/_/g, ' ').toLowerCase()}
                     {f.lead_id && (
-                      <> on <Link to={`/leads/${f.lead_id}`}>{shortId(f.lead_id)}</Link></>
+                      <> on <AppLink to={`/leads/${f.lead_id}`}>{shortId(f.lead_id)}</AppLink></>
                     )}
                   </span>
                   <span className="cell-muted">{formatRelative(f.occurred_at)}</span>
@@ -188,7 +188,7 @@ function RecentLeads({ leads }) {
         <tbody>
           {leads.map((lead) => (
             <tr key={lead.lead_id}>
-              <td><Link className="cell-id" to={`/leads/${lead.lead_id}`}>{shortId(lead.lead_id)}</Link></td>
+              <td><AppLink className="cell-id" to={`/leads/${lead.lead_id}`}>{shortId(lead.lead_id)}</AppLink></td>
               <td className="cell-clip hide-sm">
                 <span className="cell-strong">{lead.contact_name || lead.company_name || '—'}</span>
                 {lead.contact_name && lead.company_name && <span className="cell-muted">, {lead.company_name}</span>}

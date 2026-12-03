@@ -1,13 +1,14 @@
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import Brand from './Brand.jsx';
 import { ApiStatusNotice } from './ApiStatusBanner.jsx';
 import { useApiStatus } from '../lib/useApiStatus.js';
 import { useAuth } from '../lib/auth.jsx';
+import { useMode } from '../lib/mode.jsx';
 import { IntakeIcon, LeadsIcon, OverviewIcon, SettingsIcon } from './Icons.jsx';
 
 // PD-01: four top-level areas.
 export const NAV_ITEMS = [
-  { to: '/overview', label: 'Overview', Icon: OverviewIcon },
+  { to: '/', label: 'Overview', Icon: OverviewIcon, end: true },
   { to: '/leads', label: 'Lead Management', Icon: LeadsIcon },
   { to: '/intake', label: 'Lead Intake', Icon: IntakeIcon },
   { to: '/settings', label: 'Settings', Icon: SettingsIcon },
@@ -22,14 +23,15 @@ const RAIL_STATUS = {
 
 export default function AppShell({ children }) {
   const api = useApiStatus();
+  const { mode, base } = useMode();
   const [state, title, detail] = RAIL_STATUS[api.status] || RAIL_STATUS.checking;
   return (
     <div className="shell">
       <aside className="rail">
         <Brand />
         <nav className="rail-nav" aria-label="Main">
-          {NAV_ITEMS.map(({ to, label, Icon }) => (
-            <NavLink key={to} to={to} className="rail-link">
+          {NAV_ITEMS.map(({ to, label, Icon, end }) => (
+            <NavLink key={to} to={to === '/' ? base || '/' : `${base}${to}`} end={end} className="rail-link">
               <Icon />
               <span>{label}</span>
             </NavLink>
@@ -40,16 +42,37 @@ export default function AppShell({ children }) {
             <span className="health-dot" data-state={state}>{title}</span>
             <span>{detail}</span>
           </div>
-          <AccountBox />
+          {mode === 'public' ? <PublicAccountBox /> : <AccountBox />}
           <span>v0.1.0</span>
         </div>
       </aside>
       <div className="main">
+        {mode === 'public' && <EvaluationNotice />}
         <ApiStatusNotice {...api} />
         <main className="page" id="content">
           {children}
         </main>
       </div>
+    </div>
+  );
+}
+
+// M15.1: the public dashboard is one shared demo workspace.
+function EvaluationNotice() {
+  return (
+    <div className="banner banner-info eval-notice" role="note" aria-label="Public evaluation workspace">
+      <strong>Public evaluation workspace.</strong> Everything here is shared with every visitor.
+      Do not enter real customer or other sensitive information.{' '}
+      <Link to="/login">Sign in</Link> for a private workspace.
+    </div>
+  );
+}
+
+function PublicAccountBox() {
+  return (
+    <div className="account-box" aria-label="Account">
+      <span>Shared evaluation workspace</span>
+      <Link className="btn btn-sm" to="/login">Sign in</Link>
     </div>
   );
 }

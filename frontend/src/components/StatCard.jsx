@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 
 const ACCENTS = { lime: 'var(--lime)', amber: 'var(--amber)', red: 'var(--red)',
   approved: 'var(--approved)', grey: 'var(--rule-strong)' };
@@ -13,7 +13,7 @@ export default function StatCard({ label, value, meta, tone = 'grey', to }) {
     </>
   );
   return to ? (
-    <Link to={to} className="stat" style={style}>{content}</Link>
+    <AppLink to={to} className="stat" style={style}>{content}</AppLink>
   ) : (
     <div className="stat" style={style}>{content}</div>
   );

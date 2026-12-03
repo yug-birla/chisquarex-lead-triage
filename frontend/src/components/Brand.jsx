@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 
 /** χ² mark: a lime tile with the chi-square symbol, drawn as text for crisp scaling. */
 export function BrandMark({ size = 32 }) {
@@ -15,12 +15,12 @@ export function BrandMark({ size = 32 }) {
 
 export default function Brand() {
   return (
-    <Link to="/overview" className="brand" aria-label="ChiSquareX overview">
+    <AppLink to="/" className="brand" aria-label="ChiSquareX overview">
       <BrandMark />
       <span className="brand-name">
         ChiSquareX
         <span className="brand-sub">Lead intake and triage</span>
       </span>
-    </Link>
+    </AppLink>
   );
 }

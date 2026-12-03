@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { AppLink } from '../lib/mode.jsx';
 import Panel from '../components/Panel.jsx';
 import PipelineStrip from '../components/PipelineStrip.jsx';
 import StatCard from '../components/StatCard.jsx';
@@ -416,7 +417,7 @@ function BatchRows({ rows }) {
               <td className="row-result">
                 {r.lead_id ? (
                   <span className="row-lead">
-                    <Link to={`/leads/${r.lead_id}`}>Lead {shortId(r.lead_id)}</Link>
+                    <AppLink to={`/leads/${r.lead_id}`}>Lead {shortId(r.lead_id)}</AppLink>
                     {r.lead_status ? <StatusBadge value={r.lead_status} />
                       : <StatusBadge kind="processing" value={r.processing_status} />}
                     {r.is_duplicate && <span className="badge">Duplicate</span>}

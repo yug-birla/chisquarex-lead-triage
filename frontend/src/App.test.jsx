@@ -23,22 +23,22 @@ describe('App shell', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('renders the four PD-01 navigation areas once signed in', async () => {
-    renderAt('/');
+    renderAt('/app');
     expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
     for (const item of NAV_ITEMS) {
       expect(screen.getByRole('link', { name: item.label })).toBeInTheDocument();
     }
   });
 
-  it('sends a signed-out visitor to the login screen and shows no data', async () => {
-    renderAt('/overview', { client: fakeAuthClient({ signedIn: false }) });
+  it('sends a signed-out visitor of the customer app to the login screen and shows no data', async () => {
+    renderAt('/app', { client: fakeAuthClient({ signedIn: false }) });
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Pipeline overview' })).not.toBeInTheDocument();
     expect(api.calls.some((c) => c.url.pathname === '/api/overview')).toBe(false);
   });
 
   it('restores the session, loads the workspace and authenticates every API call', async () => {
-    renderAt('/overview');
+    renderAt('/app');
     expect(await screen.findByText('No leads yet')).toBeInTheDocument();
     const overview = api.calls.find((c) => c.url.pathname === '/api/overview');
     expect(overview.init.headers.Authorization).toBe('Bearer test-access-token');
@@ -47,7 +47,7 @@ describe('App shell', () => {
   });
 
   it('signs out back to the login screen', async () => {
-    const { client } = renderAt('/overview');
+    const { client } = renderAt('/app');
     await screen.findByText('No leads yet');
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
@@ -60,8 +60,8 @@ describe('App shell', () => {
     expect(card).toHaveAttribute('data-state', 'online');
   });
 
-  it('redirects unknown routes to the overview', async () => {
-    renderAt('/does-not-exist');
+  it('redirects unknown customer routes to the customer overview', async () => {
+    renderAt('/app/does-not-exist');
     expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
   });
 });
@@ -69,9 +69,77 @@ describe('App shell', () => {
 describe('post-login redirect', () => {
   it('only returns to same-origin app paths', async () => {
     const { safeRedirect } = await import('./pages/AuthPage.jsx');
-    expect(safeRedirect('/leads?status=APPROVED')).toBe('/leads?status=APPROVED');
-    for (const bad of ['//evil.example', '/\\evil.example', 'https://evil.example', '', null, '/x\u0000y']) {
-      expect(safeRedirect(bad)).toBe('/overview');
+    expect(safeRedirect('/app/leads?status=APPROVED')).toBe('/app/leads?status=APPROVED');
+    expect(safeRedirect('/app')).toBe('/app');
+    // Public evaluation pages are never a post-login destination: users land in /app.
+    for (const publicPath of ['/', '/leads', '/overview', '/application']) {
+      expect(safeRedirect(publicPath)).toBe('/app');
     }
+    for (const bad of ['//evil.example', '/\\evil.example', 'https://evil.example', '', null, '/x\u0000y']) {
+      expect(safeRedirect(bad)).toBe('/app');
+    }
+  });
+});
+
+describe('public evaluation mode (M15.1)', () => {
+  let api;
+  beforeEach(() => {
+    api = mockApi({
+      '/api/overview': () => json(EMPTY),
+      '/api/me': () => json(ME),
+      '/api/ready': () => json({ status: 'ready', checks: { db: 'ok', migrations: 'ok', llm_configured: true, webhook_configured: false } }),
+      '/api/settings/webhook': () => json({ configured: false, enabled: false, destination_redacted: null, adapter: null,
+        updated_at: null, recent_deliveries: { pending: 0, delivered: 0, failed: 0, total: 0, attempts: 0 } }),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens the dashboard at / without any sign-in', async () => {
+    renderAt('/', { client: fakeAuthClient({ signedIn: false }) });
+    expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
+    for (const item of NAV_ITEMS) {
+      expect(screen.getByRole('link', { name: item.label })).toBeInTheDocument();
+    }
+  });
+
+  it('warns that the workspace is a shared demo and offers sign-in', async () => {
+    renderAt('/', { client: fakeAuthClient({ signedIn: false }) });
+    const note = await screen.findByRole('note', { name: 'Public evaluation workspace' });
+    expect(note).toHaveTextContent(/do not enter real customer or other sensitive information/i);
+    expect(screen.getAllByRole('link', { name: 'Sign in' })[0]).toHaveAttribute('href', '/login');
+  });
+
+  it('sends public data calls without credentials or a workspace, even when signed in', async () => {
+    renderAt('/', { client: fakeAuthClient({ signedIn: true }) });
+    await screen.findByText('No leads yet');
+    const overview = api.calls.find((c) => c.url.pathname === '/api/overview');
+    expect(overview.init.headers.Authorization).toBeUndefined();
+    expect(overview.init.headers['X-Workspace-Id']).toBeUndefined();
+  });
+
+  it('keeps public links inside the public routes and customer links inside /app', async () => {
+    const first = renderAt('/', { client: fakeAuthClient({ signedIn: false }) });
+    await screen.findByText('No leads yet');
+    expect(screen.getByRole('link', { name: 'Lead Management' })).toHaveAttribute('href', '/leads');
+    first.unmount();
+    renderAt('/app');
+    await screen.findByText('No leads yet');
+    expect(screen.getByRole('link', { name: 'Lead Management' })).toHaveAttribute('href', '/app/leads');
+    expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute('href', '/app');
+  });
+
+  it('hides workspace administration on the public settings page', async () => {
+    renderAt('/settings', { client: fakeAuthClient({ signedIn: false }) });
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    await screen.findByText('Connected');
+    expect(api.calls.some((c) => c.url.pathname.startsWith('/api/workspace'))).toBe(false);
+    const webhook = api.calls.find((c) => c.url.pathname === '/api/settings/webhook');
+    expect(webhook.init.headers.Authorization).toBeUndefined();
+  });
+
+  it('redirects unknown public routes to the public overview', async () => {
+    renderAt('/does-not-exist', { client: fakeAuthClient({ signedIn: false }) });
+    expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
   });
 });

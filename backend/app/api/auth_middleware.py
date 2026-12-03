@@ -9,6 +9,12 @@ workspace, except:
 - ``/api/me`` and ``/api/workspaces/join``, which need a verified user but may run before the
   user has a workspace.
 
+Public evaluation mode (M15.1, ``PUBLIC_EVALUATION_MODE``): a request with *no* credentials at
+all is served as the ``public`` principal, bound server-side to the single workspace of kind
+'evaluation' (migration 0004). The anonymous client can never choose a workspace: an
+``X-Workspace-Id`` header is refused, and workspace administration (members, invites, ingest
+keys) is never public. A presented but invalid token is still rejected, never downgraded.
+
 The active workspace is the one named by ``X-Workspace-Id`` *if the user is a member of it*,
 otherwise the user's first workspace. Client-supplied workspace ids are never trusted on
 their own. The resulting ``DbScope`` is bound for the whole request (including background
@@ -32,7 +38,7 @@ from uuid import UUID
 from starlette.responses import JSONResponse
 
 from app.api.errors import error_body
-from app.persistence.tenant import DbScope, use_scope
+from app.persistence.tenant import NO_SCOPE, DbScope, use_scope
 from app.security.auth import AuthError, TokenVerifier
 
 logger = logging.getLogger(__name__)
@@ -44,11 +50,14 @@ EVENTS_PATH = re.compile(r"^/api/batches/([0-9a-fA-F-]{36})/events$")
 INGEST_KEY_HEADER = "x-ingest-key"
 WORKSPACE_HEADER = "x-workspace-id"
 STREAM_TICKET_TTL_S = 120
+# Workspace administration is never available to anonymous evaluation visitors.
+CUSTOMER_ONLY_PREFIXES = ("/api/workspace/", "/api/workspaces/")
+CUSTOMER_ONLY_PATHS = USER_ONLY_PATHS | {"/api/workspace", "/api/workspaces"}
 
 
 @dataclass(frozen=True)
 class Principal:
-    kind: str  # "user" | "ingest_key" | "stream_ticket"
+    kind: str  # "user" | "ingest_key" | "stream_ticket" | "public"
     workspace_id: UUID | None
     user_id: UUID | None = None
     email: str | None = None
@@ -73,14 +82,14 @@ class StreamTickets:
 
     def issue(self, batch_id, workspace_id, user_id) -> str:
         body = json.dumps(
-            {"b": str(batch_id), "w": str(workspace_id), "u": str(user_id),
-             "e": int(time.time()) + self.ttl_s},
+            {"b": str(batch_id), "w": str(workspace_id),
+             "u": str(user_id) if user_id else "", "e": int(time.time()) + self.ttl_s},
             separators=(",", ":"),
         ).encode()  # fmt: skip
         sig = hmac.new(self._key, body, hashlib.sha256).digest()
         return _b64(body) + "." + _b64(sig)
 
-    def verify(self, ticket: str, batch_id: str) -> tuple[UUID, UUID]:
+    def verify(self, ticket: str, batch_id: str) -> tuple[UUID, UUID | None]:
         try:
             body_b64, sig_b64 = ticket.split(".", 1)
             body = _unb64(body_b64)
@@ -90,7 +99,7 @@ class StreamTickets:
             data = json.loads(body)
             if data["b"].lower() != batch_id.lower() or data["e"] < time.time():
                 raise ValueError("wrong batch or expired")
-            return UUID(data["w"]), UUID(data["u"])
+            return UUID(data["w"]), (UUID(data["u"]) if data["u"] else None)
         except (ValueError, KeyError, TypeError) as exc:
             raise AuthError("STREAM_TICKET_INVALID", "Stream ticket invalid or expired.") from exc
 
@@ -126,9 +135,12 @@ class AuthMiddleware:
         try:
             principal = await self._authenticate(scope, path, method)
         except AuthError as exc:
+            if exc.code == "RATE_LIMITED":
+                await _rate_limited(exc)(scope, receive, send)
+                return
             status = (
                 503
-                if exc.code in ("AUTH_UNAVAILABLE", "AUTH_NOT_CONFIGURED")
+                if exc.code in ("AUTH_UNAVAILABLE", "AUTH_NOT_CONFIGURED", "EVALUATION_UNAVAILABLE")
                 else (403 if exc.code in ("WORKSPACE_FORBIDDEN", "NO_WORKSPACE") else 401)
             )
             await _deny(status, exc.code, exc.message)(scope, receive, send)
@@ -151,17 +163,21 @@ class AuthMiddleware:
             return Principal("stream_ticket", workspace_id, user_id)
 
         token = _bearer(headers)
-        if path == INGEST_PATH and method == "POST" and token is None:
-            key = headers.get(INGEST_KEY_HEADER)
-            if not key:
-                raise AuthError("AUTH_REQUIRED", "Sign in, or send an X-Ingest-Key.")
-            workspace_id = await _resolve_ingest_key(state.db, key)
+        if (
+            path == INGEST_PATH
+            and method == "POST"
+            and token is None
+            and headers.get(INGEST_KEY_HEADER)
+        ):
+            workspace_id = await _resolve_ingest_key(state.db, headers[INGEST_KEY_HEADER])
             if workspace_id is None:
                 raise AuthError("INGEST_KEY_INVALID", "Ingest key is invalid or revoked.")
             return Principal("ingest_key", workspace_id)
 
         if token is None:
-            raise AuthError("AUTH_REQUIRED", "Sign in to continue.")
+            if "authorization" in headers:  # malformed credentials are never downgraded
+                raise AuthError("AUTH_REQUIRED", "Sign in to continue.")
+            return await _public_principal(state, scope, path, headers)
         verifier: TokenVerifier | None = state.auth_verifier
         if verifier is None:
             raise AuthError("AUTH_NOT_CONFIGURED", "Authentication is not configured.")
@@ -184,6 +200,62 @@ class AuthMiddleware:
             return Principal("user", wanted_id, user.user_id, user.email, role)
         workspace_id, role = next(iter(memberships.items()))
         return Principal("user", workspace_id, user.user_id, user.email, role)
+
+
+async def _public_principal(state, scope, path: str, headers: dict[str, str]) -> Principal:
+    settings = getattr(state, "settings", None)
+    if settings is None or not settings.public_evaluation_mode:
+        raise AuthError("AUTH_REQUIRED", "Sign in to continue.")
+    if path in CUSTOMER_ONLY_PATHS or path.startswith(CUSTOMER_ONLY_PREFIXES):
+        raise AuthError("AUTH_REQUIRED", "Sign in to continue.")
+    if WORKSPACE_HEADER in headers:
+        # The evaluation workspace is chosen by the server only.
+        raise AuthError("WORKSPACE_FORBIDDEN", "Anonymous requests cannot select a workspace.")
+    limiter = getattr(state, "public_limiter", None)
+    if limiter is not None:
+        client = scope.get("client")
+        allowed, retry_after = limiter.check(client[0] if client else "unknown")
+        if not allowed:
+            raise _RateLimited(retry_after)
+    workspace_id = await _evaluation_workspace(state)
+    return Principal("public", workspace_id)
+
+
+class _RateLimited(AuthError):
+    def __init__(self, retry_after: float) -> None:
+        super().__init__("RATE_LIMITED", "Too many requests; try again shortly.")
+        self.retry_after = retry_after
+
+
+def _rate_limited(exc: AuthError) -> JSONResponse:
+    retry = max(1, int(getattr(exc, "retry_after", 1) + 0.999))
+    headers = {"Retry-After": str(retry)}
+    return JSONResponse(error_body(exc.code, exc.message, None), status_code=429, headers=headers)
+
+
+async def _evaluation_workspace(state) -> UUID:
+    cached = getattr(state, "evaluation_workspace_id", None)
+    if cached is not None:
+        return cached
+    db = state.db
+    if db is None:
+        raise AuthError("EVALUATION_UNAVAILABLE", "The evaluation workspace is unavailable.")
+    try:
+        with use_scope(NO_SCOPE):
+            async with db.connection(timeout=5) as conn:
+                cur = await conn.execute("SELECT app.evaluation_workspace_id()")
+                row = await cur.fetchone()
+    except Exception as exc:
+        logger.warning("evaluation workspace lookup failed", extra={"error": type(exc).__name__})
+        raise AuthError(
+            "EVALUATION_UNAVAILABLE", "The evaluation workspace is unavailable."
+        ) from exc
+    if not row or row[0] is None:
+        raise AuthError(
+            "EVALUATION_UNAVAILABLE", "The public evaluation workspace is not provisioned."
+        )
+    state.evaluation_workspace_id = row[0]
+    return row[0]
 
 
 def _bearer(headers: dict[str, str]) -> str | None:

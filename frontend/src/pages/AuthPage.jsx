@@ -17,9 +17,10 @@ const COPY = {
 export function safeRedirect(from) {
   if (typeof from !== 'string' || !from.startsWith('/') || from.startsWith('//')
       || from.includes('\\') || /[\u0000-\u001f]/.test(from)) { // eslint-disable-line no-control-regex
-    return '/overview';
+    return '/app';
   }
-  return from;
+  // Signed-in users land in their own workspace, never back on the public evaluation pages.
+  return from === '/app' || from.startsWith('/app/') || from.startsWith('/app?') ? from : '/app';
 }
 
 function origin() {
@@ -61,7 +62,7 @@ export default function AuthPage({ mode = 'login' }) {
         navigate(destination, { replace: true });
       } else if (mode === 'signup') {
         const { data, error: err } = await client.auth.signUp({
-          email, password, options: { emailRedirectTo: `${origin()}/overview` },
+          email, password, options: { emailRedirectTo: `${origin()}/app` },
         });
         if (err) throw err;
         if (!data.session) setNotice('Check your email to confirm your account, then sign in.');
@@ -128,7 +129,7 @@ export function ResetPasswordPage() {
     const { error: err } = await auth.client.auth.updateUser({ password });
     setBusy(false);
     if (err) setError(err.message);
-    else navigate('/overview', { replace: true });
+    else navigate('/app', { replace: true });
   }
 
   return (

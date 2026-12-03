@@ -152,7 +152,20 @@ async def ingest(request: Request) -> JSONResponse:
         "duplicate_match_reason": intake.duplicate_reason,
         "request_id": request_id,
     }
-    if principal_of(request).kind == "ingest_key":
+    kind = principal_of(request).kind
+    if kind == "public" and intake.is_duplicate:
+        # Anonymous ingestion never echoes an existing lead's contents: a resubmission is
+        # acknowledged (with ids only), and its details stay behind the normal lead routes.
+        body = {
+            "accepted": True,
+            "duplicate": True,
+            "duplicate_match_reason": intake.duplicate_reason,
+            "lead_id": str(intake.lead_id),
+            "submission_id": body["submission_id"],
+            "request_id": request_id,
+        }
+        status_code = 200
+    elif kind == "ingest_key":
         # Tenant-bound website keys are create-only: never echo lead data (a duplicate would
         # otherwise reveal an existing lead's extraction).
         body = {"accepted": True, "submission_id": body["submission_id"], "request_id": request_id}

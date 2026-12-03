@@ -164,7 +164,7 @@ creates exactly one workspace.
    `app_runtime` permission checks under tenant context.
 2. **Supabase Auth configuration:**
    - Site URL = the Pages origin.
-   - Redirect URLs = `<origin>/overview` and `<origin>/reset-password`.
+   - Redirect URLs = `<origin>/app` and `<origin>/reset-password` (M15.1 moved the signed-in app to `/app`).
    - Keep email confirmation on.
    - Optional: set SMTP. The default sender is heavily rate-limited.
 3. **Render (API):**
@@ -183,3 +183,105 @@ creates exactly one workspace.
    - Sign up two real accounts.
    - Repeat the cross-tenant checks against production with synthetic leads only.
    - Run the worker once.
+
+---
+
+# M15.1 — Public evaluation mode alongside SaaS tenancy
+
+**Status (2026-12-03):** implemented and verified **locally only** (`lead_triage_dev`,
+`lead_triage_test`). Migration 0004 is **not** applied to Supabase; nothing pushed or deployed.
+
+## Routing
+
+| Mode | Frontend | Identity | Workspace |
+|---|---|---|---|
+| Public evaluation | `/`, `/leads`, `/leads/:id`, `/intake`, `/settings` (no sign-in) | none: requests carry **no** credentials | the single workspace of kind `evaluation`, chosen by the server |
+| Customer SaaS | `/app`, `/app/leads`, … behind `/login`, `/signup`, `/reset-password` | verified Supabase JWT | a workspace the user is a member of (`X-Workspace-Id` re-checked) |
+
+- The public pages show a permanent notice: shared demo workspace, no real customer data.
+- In public mode the API client sends **no** `Authorization`/`X-Workspace-Id`, even when the
+  browser also holds a session. Only account calls (`/api/me`, workspace admin) use the session.
+- After sign-in, users always land under `/app` (`safeRedirect` rejects public paths).
+- Settings in public mode show webhook settings and system status only; members, invites and
+  ingest keys exist only in `/app`.
+
+## API (`app/api/auth_middleware.py`)
+
+With `PUBLIC_EVALUATION_MODE=true`, a request with **no credentials at all** gets the
+`public` principal:
+
+- Its workspace is `app.evaluation_workspace_id()` (SECURITY DEFINER, EXECUTE to `app_backend`),
+  resolved by the server and cached. Not provisioned → 503 `EVALUATION_UNAVAILABLE` (fail closed).
+- Any `X-Workspace-Id` header → 403 `WORKSPACE_FORBIDDEN`. Workspace ids in query or body are
+  ignored. An invalid bearer token, non-Bearer `Authorization` or invalid ingest key is still
+  401 — never downgraded to public.
+- Never public: `/api/me`, `/api/workspaces/*`, `/api/workspace`, `/api/workspace/*` → 401.
+- Rate limits: `PUBLIC_REQUESTS_PER_MINUTE` (default 120) per IP across all anonymous `/api`
+  traffic, plus the existing endpoint limits (ingest 20/min/IP + 300/h global, CSV 5/10 min,
+  review, settings 5/min, retry 10/min, SSE streams).
+- Ingest: a new lead returns the normal triage result (the visitor's own submission). A
+  **duplicate** returns only `{accepted, duplicate, duplicate_match_reason, lead_id,
+  submission_id, request_id}` — no existing lead content.
+- Webhook settings: owners in customer workspaces; in the evaluation workspace the public may
+  configure it (assignment requirement). RLS confines the write to the evaluation row; SSRF
+  validation, timeouts, retry limits and delivery audit are unchanged.
+- SSE: public visitors get stream tickets bound to (batch, evaluation workspace).
+- Everything else (RLS policies, composite FKs, per-workspace dedup/idempotency, worker) is
+  unchanged. Anonymous requests run as `app_runtime` under the existing `tenant_isolation`
+  policies. **No policy was added or relaxed.**
+
+## Migration 0004 (`backend/migrations/0004_evaluation_workspace.sql`)
+
+- SHA-256 `192107f6db58229600b3f677c8155e392266354d7ef76f6fd0b6afa8f4058a62`. Forward-only,
+  schema only; creates **no** workspace.
+- `workspaces.kind` ∈ `customer` (default) / `legacy` / `evaluation`; at most one `evaluation`.
+- The 0003 member-less `Legacy (pre-tenancy data)` workspace is marked `legacy`.
+- Triggers: members and invites only in `customer` workspaces. Nobody can join the evaluation
+  workspace (no owner powers, no path to other tenants), and the legacy workspace can only be
+  adopted by the explicit owner step below.
+
+## Provisioning (explicit owner step, per database)
+
+`docs/sql/m15_1_provision_evaluation_workspace.sql` (idempotent): creates the empty
+`Public evaluation workspace` (kind `evaluation`) and its unset webhook row. Copies no data.
+
+## Legacy data
+
+The 43 local pre-tenancy leads stay in the member-less `legacy` workspace: invisible to public
+visitors and to every customer. To give it an authorised owner **after** that person has a real,
+confirmed Supabase Auth account and the data owner approves:
+
+```
+psql "<owner connection>" -v ON_ERROR_STOP=1 -v owner_id=<auth user uuid> \
+     -v owner_email=<email> -f docs/sql/m15_1_adopt_legacy_workspace.sql
+```
+
+It atomically reclassifies that one workspace to `customer` and adds the owner, or changes
+nothing. Supabase has no legacy workspace (0003 created none there).
+
+## Tests
+
+- `backend/tests/integration/test_public_evaluation.py` (12, own database, restricted login):
+  anonymous ingest stored only in the evaluation workspace; duplicate reveals no contents; full
+  anonymous flow (review, CSV batch, stream ticket, export); legacy and customer records
+  unreachable (list/detail/trace/history/attempts/review/retry/export/overview); forged
+  `X-Workspace-Id`, query/body ids, bad bearer/Basic/ingest key; workspace admin never public;
+  customers isolated and unable to select the evaluation/legacy workspace; nobody can join or
+  invite into evaluation/legacy, only one evaluation workspace; public webhook writes only the
+  evaluation row, SSRF still enforced, customer attempts/retry 404; mode off → 401; rate limit
+  429 + Retry-After; unprovisioned → 503.
+- Frontend `App.test.jsx`: `/` renders the dashboard signed out, shows the notice, sends no
+  credentials (even when signed in), keeps links in each mode, hides workspace admin; `/app`
+  requires sign-in. `LeadIntakePage.test.jsx`: anonymous duplicate acknowledgment.
+
+## Production steps (not performed)
+
+1. As owner, apply 0004 to Supabase with the repo runner; verify the ledger checksum above and
+   that no workspace is `legacy` or `evaluation` yet.
+2. Decide to enable public evaluation, then run `m15_1_provision_evaluation_workspace.sql` as
+   owner. Verify one `evaluation` workspace, 0 members, 0 leads.
+3. Render: `PUBLIC_EVALUATION_MODE=true` (optional `PUBLIC_REQUESTS_PER_MINUTE`).
+4. Supabase Auth redirect URLs: `<origin>/app` and `<origin>/reset-password` (replacing
+   `<origin>/overview` from §8).
+5. Push, deploy, then verify anonymously: `/` loads, `POST /api/ingest` with a synthetic lead
+   lands in the evaluation workspace, a forged `X-Workspace-Id` is 403, `/api/me` is 401.

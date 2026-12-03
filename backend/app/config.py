@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     auth_jwt_audience: str = "authenticated"
 
+    # Public evaluation mode (M15.1): anonymous requests are served from the single
+    # provisioned workspace of kind 'evaluation' (migration 0004). Off = anonymous gets 401.
+    public_evaluation_mode: bool = False
+    # Overall cap on anonymous /api requests per client IP (endpoint limits still apply).
+    public_requests_per_minute: int = 120
+
     # LLM providers (server-side only). Either GEMINI_API_KEYS="alias:key[,alias:key]" or
     # indexed GEMINI_API_KEY_1.._3. PC-04: only the first credential is used unless the owner
     # attests that the keys belong to separately entitled projects

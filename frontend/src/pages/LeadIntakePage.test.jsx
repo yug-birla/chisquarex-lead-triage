@@ -66,6 +66,17 @@ describe('LeadIntakePage', () => {
     expect(screen.getByRole('link', { name: 'Open lead LD-7C1F2A' })).toHaveAttribute('href', `/leads/${LEAD_ID}`);
   });
 
+  it('acknowledges an anonymous duplicate without lead contents (M15.1)', async () => {
+    mockApi({ 'POST /api/ingest': () => json({ accepted: true, duplicate: true, duplicate_match_reason: 'fingerprint',
+      lead_id: LEAD_ID, submission_id: 's2', request_id: 'req_2' }, 200) });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /Clinic inquiry/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Process lead' }));
+    expect(await screen.findByText(/already submitted/)).toBeInTheDocument();
+    expect(screen.getByText('Duplicate of an existing lead')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open lead LD-7C1F2A' })).toHaveAttribute('href', `/leads/${LEAD_ID}`);
+  });
+
   it('shows server validation errors next to the message field', async () => {
     mockApi({ 'POST /api/ingest': () => json({ error: { code: 'INVALID_RAW_TEXT', message: 'raw_text must be a non-empty string.', request_id: 'r' } }, 400) });
     renderPage();

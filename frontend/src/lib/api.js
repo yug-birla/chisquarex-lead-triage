@@ -23,7 +23,13 @@ let session = {
   refresh: async () => null,
   onUnauthorized: () => {},
   workspaceId: null,
+  mode: 'customer', // 'public' (evaluation, no credentials) | 'customer' (signed in)
 };
+
+/** M15.1: in public mode every data call is anonymous; the server picks the workspace. */
+export function setApiMode(mode) {
+  session.mode = mode === 'public' ? 'public' : 'customer';
+}
 
 export function configureSession(next) {
   session = { ...session, ...next };
@@ -46,7 +52,8 @@ async function authHeaders(token) {
  * "waking up / unreachable" message instead of crashing.
  */
 export async function apiFetch(path, options = {}) {
-  const { anonymous = false } = options;
+  // Account calls (`authenticated`) always use the session, whatever page is open.
+  const anonymous = Boolean(options.anonymous) || (session.mode === 'public' && !options.authenticated);
   const token = anonymous ? null : await session.getToken();
   try {
     return await rawFetch(path, options, anonymous ? {} : await authHeaders(token));
@@ -237,17 +244,17 @@ export const getReviewHistory = (leadId, options) =>
 
 // ---------------------------------------------------------------- account & workspace (M15)
 
-export const getMe = (options) => apiFetch('/api/me', options);
-export const getWorkspace = (options) => apiFetch('/api/workspace', options);
+export const getMe = (options) => apiFetch('/api/me', { ...options, authenticated: true });
+export const getWorkspace = (options) => apiFetch('/api/workspace', { ...options, authenticated: true });
 export const createInvite = (options = {}) =>
-  apiFetch('/api/workspace/invites', { method: 'POST', ...options });
+  apiFetch('/api/workspace/invites', { method: 'POST', ...options, authenticated: true });
 export const joinWorkspace = (code, options = {}) =>
-  apiFetch('/api/workspaces/join', { method: 'POST', body: { code }, ...options });
-export const listIngestKeys = (options) => apiFetch('/api/workspace/ingest-keys', options);
+  apiFetch('/api/workspaces/join', { method: 'POST', body: { code }, ...options, authenticated: true });
+export const listIngestKeys = (options) => apiFetch('/api/workspace/ingest-keys', { ...options, authenticated: true });
 export const createIngestKey = (label, options = {}) =>
-  apiFetch('/api/workspace/ingest-keys', { method: 'POST', body: { label }, ...options });
+  apiFetch('/api/workspace/ingest-keys', { method: 'POST', body: { label }, ...options, authenticated: true });
 export const revokeIngestKey = (id, options = {}) =>
-  apiFetch(`/api/workspace/ingest-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST', ...options });
+  apiFetch(`/api/workspace/ingest-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST', ...options, authenticated: true });
 
 /** Short-lived ticket for the batch SSE stream (EventSource cannot send Authorization). */
 export const getStreamTicket = (batchId, options = {}) =>
