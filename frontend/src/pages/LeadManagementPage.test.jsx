@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import LeadManagementPage from './LeadManagementPage.jsx';
 import { json, leadSummary, mockApi } from '../test/mockApi.js';
@@ -83,14 +83,20 @@ describe('LeadManagementPage', () => {
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
-  it('builds the CSV export link from the active filters', async () => {
-    mockApi({ '/api/leads': () => page([leadSummary()]) });
+  it('downloads the CSV for the active filters with an authenticated request', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:test');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const { calls } = mockApi({
+      '/api/leads': () => page([leadSummary()]),
+      '/api/leads/export': () => new Response('lead_id\n', { status: 200,
+        headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="leads.csv"' } }),
+    });
     renderAt('?status=APPROVED&q=acme&page=2');
-    const link = await screen.findByRole('link', { name: /Export CSV/ });
-    const url = new URL(link.getAttribute('href'));
-    expect(url.pathname).toBe('/api/leads/export');
-    expect(Object.fromEntries(url.searchParams)).toEqual({ status: 'APPROVED', q: 'acme' });
-    expect(link).toHaveAttribute('download');
+    fireEvent.click(await screen.findByRole('button', { name: /Export CSV/ }));
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    const call = calls.find((c) => c.url.pathname === '/api/leads/export');
+    expect(Object.fromEntries(call.url.searchParams)).toEqual({ status: 'APPROVED', q: 'acme' });
   });
 
   it('renders malicious lead text as plain text', async () => {

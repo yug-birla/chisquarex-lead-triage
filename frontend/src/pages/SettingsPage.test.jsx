@@ -1,9 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import SettingsPage from './SettingsPage.jsx';
+import { ME, TEST_USER, TEST_WORKSPACE, renderWithAuth } from '../test/fakeAuth.jsx';
 import { json, mockApi } from '../test/mockApi.js';
-
-const SECRET = 'synthetic-operator-secret-for-tests-0123456789';
 
 function settings(overrides = {}) {
   return {
@@ -17,18 +15,23 @@ function settings(overrides = {}) {
 
 const READY = { status: 'ready', checks: { db: 'ok', migrations: 'ok', llm_configured: true, webhook_configured: true } };
 
-function setup(routes = {}) {
+const MEMBER_ME = { ...ME, workspaces: [{ ...TEST_WORKSPACE, role: 'member' }] };
+
+function setup(routes = {}, { me = ME } = {}) {
   const api = mockApi({
+    '/api/me': () => json(me),
     '/api/ready': () => json(READY),
     '/api/settings/webhook': () => json(settings()),
+    '/api/workspace': () => json({ id: TEST_WORKSPACE.id, name: TEST_WORKSPACE.name, role: me.workspaces[0].role,
+      members: [{ user_id: TEST_USER.id, email: TEST_USER.email, role: 'owner', joined_at: '2026-12-03T09:00:00+00:00' }] }),
+    '/api/workspace/ingest-keys': () => json({ items: [] }),
     ...routes,
   });
-  render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+  renderWithAuth(<SettingsPage />);
   return api;
 }
 
 const urlInput = () => screen.getByLabelText('Destination URL');
-const secretInput = () => screen.getByLabelText('Operator secret');
 const saveButton = () => screen.getByRole('button', { name: 'Save configuration' });
 const puts = (api) => api.calls.filter((c) => c.init.method === 'PUT');
 
@@ -58,35 +61,33 @@ describe('Settings: webhook', () => {
     expect(screen.queryByRole('button', { name: 'Remove destination' })).not.toBeInTheDocument();
   });
 
-  it('requires the operator secret before saving', async () => {
-    setup();
+  it('lets only the workspace owner change the destination', async () => {
+    setup({}, { me: MEMBER_ME });
     await screen.findByText('https://webhook.site/…1234');
     fireEvent.change(urlInput(), { target: { value: 'https://webhook.site/new-5678' } });
     expect(saveButton()).toBeDisabled();
-    fireEvent.change(secretInput(), { target: { value: SECRET } });
-    expect(saveButton()).toBeEnabled();
-    expect(secretInput()).toHaveAttribute('type', 'password');
+    expect(screen.getByText('Only the workspace owner can change these settings.')).toBeInTheDocument();
   });
 
-  it('saves a destination with the secret only in the request header, then clears it', async () => {
+  it('saves a destination with the session token, never an operator secret', async () => {
     const api = setup({
       'PUT /api/settings/webhook': () => json(settings({ destination_redacted: 'https://webhook.site/…5678' })),
     });
     await screen.findByText('https://webhook.site/…1234');
     fireEvent.change(urlInput(), { target: { value: ' https://webhook.site/new-5678 ' } });
-    fireEvent.change(secretInput(), { target: { value: SECRET } });
+    await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
 
     expect(await screen.findByRole('status')).toHaveTextContent('Saved. New leads that qualify are sent to https://webhook.site/…5678');
     const [call] = puts(api);
     expect(JSON.parse(call.init.body)).toEqual({ url: 'https://webhook.site/new-5678', enabled: true });
-    expect(call.init.headers['X-Operator-Secret']).toBe(SECRET);
-    expect(secretInput()).toHaveValue('');
+    expect(call.init.headers.Authorization).toBe('Bearer test-access-token');
+    expect(call.init.headers['X-Operator-Secret']).toBeUndefined();
     expect(urlInput()).toHaveValue('');
-    // The secret is never persisted in browser storage or the URL.
+    // The access token never ends up in browser storage written by the app or in the URL.
     const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
-    expect(stored).not.toContain(SECRET);
-    expect(String(call.url)).not.toContain(SECRET);
+    expect(stored).not.toContain('test-access-token');
+    expect(String(call.url)).not.toContain('test-access-token');
   });
 
   it('toggles delivery without resending the destination URL', async () => {
@@ -96,27 +97,26 @@ describe('Settings: webhook', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'false');
-    fireEvent.change(secretInput(), { target: { value: SECRET } });
+    await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
     expect(await screen.findByRole('status')).toHaveTextContent('Delivery is disabled');
     expect(JSON.parse(puts(api)[0].init.body)).toEqual({ enabled: false });
   });
 
   it.each([
-    [403, 'OPERATOR_SECRET_INVALID', 'The operator secret is not valid.', 'The operator secret is not valid. Nothing was changed.'],
+    [403, 'WORKSPACE_OWNER_REQUIRED', 'Only the workspace owner can do this.', 'Only the workspace owner can change the webhook destination.'],
     [429, 'RATE_LIMITED', 'Too many failed attempts.', 'Too many attempts.'],
     [400, 'WEBHOOK_URL_UNSAFE', 'The destination address is private, local or reserved.', 'Destination refused: The destination address is private'],
     [400, 'WEBHOOK_URL_INVALID', 'The destination host could not be resolved.', 'Invalid destination: The destination host could not be resolved.'],
-  ])('shows a clear error for %s %s and clears the secret', async (status, code, message, shown) => {
+  ])('shows a clear error for %s %s', async (status, code, message, shown) => {
     setup({
       'PUT /api/settings/webhook': () => json({ error: { code, message, details: null, request_id: 'req_x' } }, status),
     });
     await screen.findByText('https://webhook.site/…1234');
     fireEvent.change(urlInput(), { target: { value: 'https://internal.example/hook' } });
-    fireEvent.change(secretInput(), { target: { value: SECRET } });
+    await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
     expect(await screen.findByRole('alert')).toHaveTextContent(shown);
-    expect(secretInput()).toHaveValue('');
     expect(urlInput()).toHaveValue('https://internal.example/hook'); // kept so it can be fixed
   });
 
@@ -124,7 +124,6 @@ describe('Settings: webhook', () => {
     const api = setup();
     await screen.findByText('https://webhook.site/…1234');
     fireEvent.change(urlInput(), { target: { value: 'http://webhook.site/x' } });
-    fireEvent.change(secretInput(), { target: { value: SECRET } });
     expect(screen.getByRole('alert')).toHaveTextContent('must start with https://');
     expect(saveButton()).toBeDisabled();
     expect(puts(api)).toHaveLength(0);
@@ -135,10 +134,32 @@ describe('Settings: webhook', () => {
       'PUT /api/settings/webhook': () => json(settings({ configured: false, destination_redacted: null, adapter: null })),
     });
     await screen.findByText('https://webhook.site/…1234');
-    fireEvent.change(secretInput(), { target: { value: SECRET } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove destination' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Remove destination' }));
     await waitFor(() => expect(puts(api)).toHaveLength(1));
     expect(JSON.parse(puts(api)[0].init.body)).toEqual({ url: null, enabled: true });
     expect(await screen.findByRole('status')).toHaveTextContent('Destination removed');
+  });
+});
+
+describe('Settings: workspace', () => {
+  it('lists members and shows a new ingest key exactly once', async () => {
+    const created = { id: 'k1', label: 'Website', key: 'lt_ingest_SYNTHETICKEYVALUE',
+      note: 'Shown once.' };
+    const api = setup({ 'POST /api/workspace/ingest-keys': () => json(created, 201) });
+    expect(await screen.findByLabelText('Members')).toHaveTextContent(TEST_USER.email);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create key' }));
+    expect(await screen.findByText(created.key)).toBeInTheDocument();
+    const post = api.calls.find((c) => c.init.method === 'POST');
+    expect(JSON.parse(post.init.body)).toEqual({ label: 'Website' });
+    const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
+    expect(stored).not.toContain(created.key);
+  });
+
+  it('hides owner-only workspace actions from members', async () => {
+    setup({}, { me: MEMBER_ME });
+    await screen.findByLabelText('Members');
+    expect(screen.queryByRole('button', { name: 'Create key' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create invite code' })).not.toBeInTheDocument();
   });
 });

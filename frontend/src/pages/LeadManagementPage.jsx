@@ -5,7 +5,7 @@ import PageHeader from '../components/PageHeader.jsx';
 import Pagination from '../components/Pagination.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { EmptyState, ErrorState, LoadingState } from '../components/States.jsx';
-import { exportUrl, listLeads } from '../lib/api.js';
+import { downloadExport, listLeads } from '../lib/api.js';
 import { INTENT_LABELS, SOURCE_LABELS, formatConfidence, formatDateTime, shortId } from '../lib/format.js';
 import { readFilters, toApiParams, updateFilters } from '../lib/leadQuery.js';
 import { useApi } from '../lib/useApi.js';
@@ -38,10 +38,7 @@ export default function LeadManagementPage() {
         title="Leads"
         description="Search and filter every stored lead. Filters are kept in the address bar, so a refresh or a shared link shows the same view."
         actions={
-          <a className="btn" href={exportUrl(apiParams)} download>
-            <DownloadIcon size={16} />
-            Export CSV
-          </a>
+          <ExportButton params={apiParams} />
         }
       />
 
@@ -269,5 +266,39 @@ function ReviewQueueTable({ items, busy }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Authenticated CSV download (a plain link cannot carry the session token). */
+function ExportButton({ params }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  async function download() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { blob, name } = await downloadExport(params);
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" className="btn" onClick={download} disabled={busy}>
+        <DownloadIcon size={16} />
+        {busy ? 'Preparing…' : 'Export CSV'}
+      </button>
+      {error && <span className="field-error" role="alert">{error}</span>}
+    </>
   );
 }

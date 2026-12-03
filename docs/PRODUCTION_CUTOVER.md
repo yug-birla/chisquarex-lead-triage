@@ -29,7 +29,8 @@ variable.
 | Variable | Kind | Notes |
 |---|---|---|
 | `DATABASE_URL` | **required secret** | Same runtime URL as the worker |
-| `OPERATOR_SECRET` | **required secret** (API only) | 32+ characters; protects webhook settings changes |
+| `OPERATOR_SECRET` | **required secret** (API only) | 32+ characters; reserved for platform administration (M15: grants no customer access) |
+| `SUPABASE_URL` | **required config** (API only) | `https://<ref>.supabase.co`; user tokens are verified against its JWKS (M15) |
 | `APP_ENV=prod` | required config | |
 | `FRONTEND_ORIGIN` | required config (API only) | Must be the `https://` origin of the frontend |
 | `DB_RUNTIME_ROLE=app_runtime` | config | This is already the prod default; set it explicitly anyway |
@@ -40,7 +41,9 @@ variable.
 | `RUN_MIGRATIONS_ON_START` | must be `false` or unset | The runtime role cannot run DDL. Migrations run as owner. |
 | `GEMINI_MODEL`, `GROQ_MODEL` | optional | Leave unset for the defaults |
 
-The frontend build only needs `VITE_API_BASE_URL`, which is the public API URL and not a secret.
+The frontend build needs `VITE_API_BASE_URL`, `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. All three are public values. Never put a secret or service-role key there.
+
+M15 multi-tenancy adds migration 0003 and Supabase Auth settings. See docs/M15_MULTI_TENANT.md §8 for the full production order.
 
 ## 2. Current GitHub secrets: review
 

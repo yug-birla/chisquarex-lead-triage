@@ -9,10 +9,8 @@ export const ADAPTER_LABELS = { generic: 'Generic JSON', discord: 'Discord', sla
 /** Why a save failed, in words an operator can act on. */
 export function describeSaveError(err) {
   switch (err?.code) {
-    case 'OPERATOR_SECRET_REQUIRED':
-      return 'Enter the operator secret to save changes.';
-    case 'OPERATOR_SECRET_INVALID':
-      return 'The operator secret is not valid. Nothing was changed.';
+    case 'WORKSPACE_OWNER_REQUIRED':
+      return 'Only the workspace owner can change the webhook destination.';
     case 'RATE_LIMITED':
       return 'Too many attempts. Wait a few minutes before trying again.';
     case 'WEBHOOK_URL_UNSAFE':
@@ -26,14 +24,10 @@ export function describeSaveError(err) {
   }
 }
 
-/**
- * Destination form. The operator secret lives only in this component's state for the
- * duration of one submission: it is cleared after every attempt and never written to storage.
- */
-export function WebhookForm({ settings, onSaved }) {
+/** Destination form for the active workspace (owner only; the server enforces it). */
+export function WebhookForm({ settings, onSaved, canEdit = true }) {
   const [url, setUrl] = useState('');
   const [enabled, setEnabled] = useState(settings.enabled);
-  const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { tone: 'ok' | 'error', text }
 
@@ -44,15 +38,10 @@ export function WebhookForm({ settings, onSaved }) {
   async function submit(event) {
     event.preventDefault();
     if (urlError || busy) return;
-    const submittedSecret = secret;
-    setSecret(''); // clear immediately: the value is only needed for this one request
     setBusy(true);
     setResult(null);
     try {
-      const saved = await saveWebhookSettings(
-        { url: trimmed ? trimmed : undefined, enabled },
-        submittedSecret,
-      );
+      const saved = await saveWebhookSettings({ url: trimmed ? trimmed : undefined, enabled });
       setUrl('');
       setResult({
         tone: 'ok',
@@ -70,12 +59,10 @@ export function WebhookForm({ settings, onSaved }) {
 
   async function removeDestination() {
     if (busy) return;
-    const submittedSecret = secret;
-    setSecret('');
     setBusy(true);
     setResult(null);
     try {
-      const saved = await saveWebhookSettings({ url: null, enabled }, submittedSecret);
+      const saved = await saveWebhookSettings({ url: null, enabled });
       setUrl('');
       setResult({ tone: 'ok', text: 'Destination removed. New deliveries will fail as not configured.' });
       onSaved?.(saved);
@@ -113,22 +100,16 @@ export function WebhookForm({ settings, onSaved }) {
         </label>
       </div>
 
-      <div className="field">
-        <label className="field-label" htmlFor="operator-secret">Operator secret</label>
-        <input id="operator-secret" className="input mono" type="password" value={secret}
-          onChange={(e) => setSecret(e.target.value)} autoComplete="off" spellCheck={false}
-          aria-describedby="operator-secret-help" />
-        <span id="operator-secret-help" className="field-hint">
-          Required to change settings. Checked by the server, never stored in the browser.
-        </span>
-      </div>
+      {!canEdit && (
+        <p className="field-hint">Only the workspace owner can change these settings.</p>
+      )}
 
       <div className="form-actions">
-        <button type="submit" className="btn btn-primary" disabled={busy || !secret || nothingToSave || Boolean(urlError)}>
+        <button type="submit" className="btn btn-primary" disabled={!canEdit || busy || nothingToSave || Boolean(urlError)}>
           {busy ? 'Saving…' : 'Save configuration'}
         </button>
         {settings.configured && (
-          <button type="button" className="btn btn-ghost" disabled={busy || !secret} onClick={removeDestination}>
+          <button type="button" className="btn btn-ghost" disabled={!canEdit || busy} onClick={removeDestination}>
             Remove destination
           </button>
         )}
@@ -182,15 +163,15 @@ export function WebhookDestination({ settings }) {
   );
 }
 
-export default function WebhookSettings({ query }) {
+export default function WebhookSettings({ query, canEdit = true }) {
   const settings = query.data;
   return (
     <>
       <Panel title="Webhook destination" className="span-7"
-        note="Where qualified leads are posted. Changes require the operator secret.">
+        note="Where this workspace's qualified leads are posted. Only the workspace owner can change it.">
         {query.error && !settings && <ErrorState error={query.error} onRetry={query.reload} />}
         {!settings && !query.error && <LoadingState rows={4} />}
-        {settings && <WebhookForm settings={settings} onSaved={() => query.reload()} />}
+        {settings && <WebhookForm settings={settings} canEdit={canEdit} onSaved={() => query.reload()} />}
       </Panel>
       <Panel title="Current destination" className="span-5"
         actions={<button type="button" className="btn btn-sm" onClick={query.reload}>Refresh</button>}>

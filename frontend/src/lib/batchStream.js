@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { getStreamTicket } from './api.js';
 import { API_BASE_URL } from './config.js';
 
 /**
@@ -126,9 +127,19 @@ export function batchStreamReducer(state, action) {
   }
 }
 
-export function eventsUrl(batchId, lastSeq) {
+export function eventsUrl(batchId, lastSeq, ticket) {
   const base = `${API_BASE_URL}/api/batches/${encodeURIComponent(batchId)}/events`;
-  return lastSeq === null || lastSeq === undefined ? base : `${base}?last_event_id=${lastSeq}`;
+  const params = new URLSearchParams();
+  if (lastSeq !== null && lastSeq !== undefined) params.set('last_event_id', String(lastSeq));
+  // M15: EventSource cannot send Authorization; a short-lived ticket bound to this batch,
+  // workspace and user is obtained with the session token right before connecting.
+  if (ticket) params.set('ticket', ticket);
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+async function defaultTicket(batchId) {
+  return (await getStreamTicket(batchId)).ticket;
 }
 
 /** Ordered per-row list for rendering. */
@@ -142,7 +153,7 @@ export function rowList(state) {
  * connection: 'connecting' | 'live' | 'reconnecting' | 'closed' (terminal; stream finished)
  *             | 'unsupported' (no EventSource: manual refresh only)
  */
-export function useBatchStream(batchId, { EventSourceImpl } = {}) {
+export function useBatchStream(batchId, { EventSourceImpl, getTicket = defaultTicket } = {}) {
   const [state, dispatch] = useReducer(batchStreamReducer, initialStreamState);
   const [connection, setConnection] = useState('connecting');
   const [attempts, setAttempts] = useState(0);
@@ -152,6 +163,7 @@ export function useBatchStream(batchId, { EventSourceImpl } = {}) {
   const timerRef = useRef(null);
   const failuresRef = useRef(0);
   const stoppedRef = useRef(false);
+  const generationRef = useRef(0);
 
   const close = useCallback(() => {
     clearTimeout(timerRef.current);
@@ -170,7 +182,25 @@ export function useBatchStream(batchId, { EventSourceImpl } = {}) {
       return;
     }
     stoppedRef.current = false;
-    const source = new ES(eventsUrl(batchId, cursor));
+    const generation = ++generationRef.current;
+    Promise.resolve()
+      .then(() => getTicket(batchId))
+      .then((ticket) => {
+        if (generationRef.current !== generation || stoppedRef.current) return; // superseded
+        connect(ES, cursor, ticket);
+      })
+      .catch(() => {
+        if (generationRef.current !== generation || stoppedRef.current) return;
+        const delay = RECONNECT_DELAYS_MS[Math.min(failuresRef.current, RECONNECT_DELAYS_MS.length - 1)];
+        failuresRef.current += 1;
+        setAttempts((n) => n + 1);
+        setConnection('reconnecting');
+        timerRef.current = setTimeout(() => open(stateRef.current.lastSeq), delay);
+      });
+  }, [batchId, close, EventSourceImpl, getTicket]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function connect(ES, cursor, ticket) {
+    const source = new ES(eventsUrl(batchId, cursor, ticket));
     sourceRef.current = source;
 
     source.onopen = () => {
@@ -232,7 +262,7 @@ export function useBatchStream(batchId, { EventSourceImpl } = {}) {
         setAttempts((n) => n + 1);
       }
     };
-  }, [batchId, close, EventSourceImpl]);
+  }
 
   useEffect(() => {
     dispatch({ type: 'reset' });

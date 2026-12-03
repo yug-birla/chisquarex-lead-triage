@@ -2,6 +2,8 @@ import PageHeader from '../components/PageHeader.jsx';
 import Panel from '../components/Panel.jsx';
 import { ErrorState, LoadingState } from '../components/States.jsx';
 import WebhookSettings from '../components/WebhookSettings.jsx';
+import { IngestKeysPanel, MembersPanel } from '../components/WorkspacePanel.jsx';
+import { useAuth } from '../lib/auth.jsx';
 import { getReadiness, getWebhookSettings } from '../lib/api.js';
 import { API_BASE_URL } from '../lib/config.js';
 import { useApi } from '../lib/useApi.js';
@@ -16,11 +18,14 @@ const CHECKS = [
 export default function SettingsPage() {
   const ready = useApi((signal) => getReadiness({ signal }), []);
   const webhook = useApi((signal) => getWebhookSettings({ signal }), []);
+  const auth = useAuth();
   return (
     <>
-      <PageHeader title="Settings" description="Outbound webhook delivery and the live status of the services this dashboard depends on." />
+      <PageHeader title="Settings" description="Your workspace, its members and ingest keys, outbound webhook delivery, and the live status of the services this dashboard depends on." />
       <div className="grid">
-        <WebhookSettings query={webhook} />
+        <MembersPanel />
+        <IngestKeysPanel />
+        <WebhookSettings query={webhook} canEdit={auth.workspace?.role === 'owner'} />
         <Panel title="System status" className="span-7"
           actions={<button type="button" className="btn btn-sm" onClick={ready.reload}>Check again</button>}>
           {ready.error && <ErrorState error={ready.error} onRetry={ready.reload} />}

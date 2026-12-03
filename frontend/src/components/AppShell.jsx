@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import Brand from './Brand.jsx';
 import { ApiStatusNotice } from './ApiStatusBanner.jsx';
 import { useApiStatus } from '../lib/useApiStatus.js';
+import { useAuth } from '../lib/auth.jsx';
 import { IntakeIcon, LeadsIcon, OverviewIcon, SettingsIcon } from './Icons.jsx';
 
 // PD-01: four top-level areas.
@@ -39,7 +40,7 @@ export default function AppShell({ children }) {
             <span className="health-dot" data-state={state}>{title}</span>
             <span>{detail}</span>
           </div>
-          <span>Evaluation instance. Use synthetic data only.</span>
+          <AccountBox />
           <span>v0.1.0</span>
         </div>
       </aside>
@@ -49,6 +50,25 @@ export default function AppShell({ children }) {
           {children}
         </main>
       </div>
+    </div>
+  );
+}
+
+function AccountBox() {
+  const auth = useAuth();
+  if (!auth.user) return null;
+  return (
+    <div className="account-box" aria-label="Account">
+      <span className="account-email" title={auth.user.email || ''}>{auth.user.email || 'Signed in'}</span>
+      {auth.workspaces.length > 1 ? (
+        <select className="select" aria-label="Workspace" value={auth.workspaceId || ''}
+          onChange={(e) => auth.selectWorkspace(e.target.value)}>
+          {auth.workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+        </select>
+      ) : (
+        <span>{auth.workspace?.name}{auth.workspace ? ` · ${auth.workspace.role}` : ''}</span>
+      )}
+      <button type="button" className="btn btn-sm" onClick={auth.signOut}>Sign out</button>
     </div>
   );
 }

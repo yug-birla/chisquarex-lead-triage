@@ -1,6 +1,6 @@
 import { checkLabel, formatConfidence, percent, shortId } from './format.js';
 import { readFilters, toApiParams, updateFilters } from './leadQuery.js';
-import { exportUrl } from './api.js';
+import { exportPath } from './api.js';
 
 describe('format helpers', () => {
   it('derives a short display ID from the UUID', () => {
@@ -37,7 +37,7 @@ describe('lead query mapping', () => {
     expect(params.page_size).toBe('25');
   });
   it('builds the export URL from the same filters without pagination', () => {
-    const url = new URL(exportUrl({ status: 'NEEDS_REVIEW', q: 'acme', page: '2', page_size: '25' }));
+    const url = new URL(exportPath({ status: 'NEEDS_REVIEW', q: 'acme', page: '2', page_size: '25' }), 'http://x');
     expect(url.pathname).toBe('/api/leads/export');
     expect(Object.fromEntries(url.searchParams)).toEqual({ status: 'NEEDS_REVIEW', q: 'acme' });
   });

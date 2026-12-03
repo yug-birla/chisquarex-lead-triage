@@ -4,6 +4,19 @@ import LeadIntakePage from './LeadIntakePage.jsx';
 import { LEAD_ID, json, mockApi } from '../test/mockApi.js';
 import { FakeEventSource } from '../test/fakeEventSource.js';
 
+// M15: the hook fetches a short-lived stream ticket before opening the EventSource.
+vi.mock('../lib/api.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getStreamTicket: vi.fn(async () => ({ ticket: 'tkt', expires_in: 120 })),
+}));
+
+/** Let the ticket promise chain settle (microtasks only, so it also works with fake timers). */
+async function flush() {
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => { await Promise.resolve(); });
+  }
+}
+
 const BID = 'b7a1c2d3-0000-4000-8000-000000000002';
 
 const baseBatch = {
@@ -27,7 +40,7 @@ const snapshotData = (batch = {}, rows = baseRows) => ({ batch: { ...baseBatch, 
 const progress = (p) => ({ queued: 0, processing: 0, completed: 0, failed: 0, invalid: 1,
   duplicate: 0, total: 3, ...p });
 
-function setup({ detail } = {}) {
+async function setup({ detail } = {}) {
   FakeEventSource.reset();
   vi.stubGlobal('EventSource', FakeEventSource);
   const api = mockApi({
@@ -35,6 +48,7 @@ function setup({ detail } = {}) {
     '/api/batches': () => json({ items: [], page: 1, page_size: 10, total: 0, total_pages: 1 }),
   });
   render(<MemoryRouter initialEntries={[`/intake?tab=csv&batch=${BID}`]}><LeadIntakePage /></MemoryRouter>);
+  await flush();
   return api;
 }
 
@@ -49,8 +63,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('Live batch progress (SSE)', () => {
   it('opens the stream without a cursor and renders the initial snapshot', async () => {
-    setup();
-    expect(es().url).toMatch(new RegExp(`/api/batches/${BID}/events$`));
+    await setup();
+    expect(es().url).toMatch(new RegExp(`/api/batches/${BID}/events[?]ticket=tkt$`));
     act(() => es().open());
     send('batch.snapshot', 3, snapshotData());
     expect(await screen.findByText(BID)).toBeInTheDocument();
@@ -63,7 +77,7 @@ describe('Live batch progress (SSE)', () => {
   });
 
   it('applies progress and row completion from events, with real counters only', async () => {
-    setup();
+    await setup();
     act(() => es().open());
     send('batch.snapshot', 3, snapshotData());
     send('row.processing', 4, { batch_row_id: 'r1', row_number: 1, attempt: 1 });
@@ -80,7 +94,7 @@ describe('Live batch progress (SSE)', () => {
   });
 
   it('shows a terminal row failure distinctly from an invalid row', async () => {
-    setup();
+    await setup();
     act(() => es().open());
     send('batch.snapshot', 3, snapshotData());
     send('row.failed', 4, { batch_row_id: 'r2', row_number: 2, error_code: 'PROCESSING_ERROR',
@@ -96,7 +110,7 @@ describe('Live batch progress (SSE)', () => {
   });
 
   it('ignores duplicate events', async () => {
-    setup();
+    await setup();
     act(() => es().open());
     send('batch.snapshot', 3, snapshotData());
     send('batch.progress', 4, progress({ queued: 1, completed: 1 }));
@@ -109,7 +123,7 @@ describe('Live batch progress (SSE)', () => {
   it('reopens from the last applied id when a gap is detected', async () => {
     vi.useFakeTimers();
     try {
-      setup();
+      await setup();
       act(() => es().open());
       send('batch.snapshot', 3, snapshotData());
       send('batch.progress', 6, progress({ completed: 2 })); // 4 and 5 missing
@@ -117,16 +131,17 @@ describe('Live batch progress (SSE)', () => {
       expect(conn()).toHaveAttribute('data-state', 'reconnecting');
       const first = es();
       await act(async () => { vi.advanceTimersByTime(1100); });
+      await flush();
       expect(first.closed).toBe(true);
       expect(es()).not.toBe(first);
-      expect(es().url).toMatch(/\?last_event_id=3$/);
+      expect(es().url).toMatch(/\?last_event_id=3&ticket=tkt$/);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('survives a temporary disconnect and resumes on the browser reconnect', async () => {
-    setup();
+    await setup();
     act(() => es().open());
     send('batch.snapshot', 3, snapshotData());
     act(() => es().drop());
@@ -143,15 +158,16 @@ describe('Live batch progress (SSE)', () => {
   it('reconnects with the cursor itself when the browser gives up', async () => {
     vi.useFakeTimers();
     try {
-      setup();
+      await setup();
       act(() => es().open());
       send('batch.snapshot', 3, snapshotData());
       send('batch.progress', 4, progress({ queued: 1, processing: 1 }));
       act(() => es().fail()); // e.g. HTTP 503 while the API restarts
       expect(conn()).toHaveAttribute('data-state', 'reconnecting');
       await act(async () => { vi.advanceTimersByTime(1100); });
+      await flush();
       expect(FakeEventSource.instances).toHaveLength(2);
-      expect(es().url).toMatch(/\?last_event_id=4$/);
+      expect(es().url).toMatch(/\?last_event_id=4&ticket=tkt$/);
       act(() => es().open());
       send('batch.progress', 5, progress({ queued: 1, completed: 1 }));
       expect(pct()).toBe('50%');
@@ -161,7 +177,7 @@ describe('Live batch progress (SSE)', () => {
   });
 
   it('closes the connection after batch.completed', async () => {
-    setup();
+    await setup();
     act(() => es().open());
     send('batch.snapshot', 3, snapshotData());
     send('batch.progress', 4, progress({ completed: 2 }));
@@ -178,7 +194,7 @@ describe('Live batch progress (SSE)', () => {
   });
 
   it('closes immediately when the snapshot shows a finished batch', async () => {
-    setup();
+    await setup();
     act(() => es().open());
     send('batch.snapshot', 9, snapshotData({ status: 'COMPLETED', queued_rows: 0, completed_rows: 2,
       completed_at: '2026-12-03T10:01:00+00:00' }));
@@ -188,7 +204,7 @@ describe('Live batch progress (SSE)', () => {
 
   it('manual refresh loads the REST state and re-syncs the stream from a snapshot', async () => {
     let completed = false;
-    const { calls } = setup({
+    const { calls } = await setup({
       detail: () => (completed
         ? { ...baseBatch, status: 'COMPLETED', queued_rows: 0, completed_rows: 2,
           completed_at: '2026-12-03T10:01:00+00:00', rows: baseRows }
@@ -199,9 +215,10 @@ describe('Live batch progress (SSE)', () => {
     const first = es();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
     await waitFor(() => expect(pct()).toBe('50%'));
+    await flush();
     expect(first.closed).toBe(true);
     expect(es()).not.toBe(first);
-    expect(es().url).toMatch(/\/events$/); // no cursor: the server sends a fresh snapshot
+    expect(es().url).toMatch(/\/events\?ticket=tkt$/); // no cursor: the server sends a fresh snapshot
     completed = true;
     fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
     await waitFor(() => expect(pct()).toBe('100%'));

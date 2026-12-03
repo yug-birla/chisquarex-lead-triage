@@ -270,6 +270,7 @@ export function curlExample(baseUrl) {
   return [
     `curl -X POST "${baseUrl}/api/ingest" \\`,
     '  -H "Content-Type: application/json" \\',
+    '  -H "X-Ingest-Key: $LEAD_INGEST_KEY" \\',
     `  -d '{"source": "email", "raw_text": "Hi, I am Rohan from Acme Logistics (rohan@acmelogistics.io). We need invoice automation. Budget $8k.", "external_id": "CRM-1042"}'`,
   ].join('\n');
 }
@@ -339,7 +340,8 @@ function ApiIntegration() {
           </table>
         </div>
       </Panel>
-      <Panel title="Try it with curl" className="span-7">
+      <Panel title="Try it with curl" className="span-7"
+        note="Create a website ingest key in Settings. It can only submit leads to your workspace and gets an acknowledgement back, never lead data.">
         <div className="code-block">
           <pre className="code">{curl}</pre>
           <CopyButton text={curl} />
