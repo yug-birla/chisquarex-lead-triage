@@ -47,6 +47,7 @@ def create_app(
             settings.database_url.get_secret_value(),
             max_size=settings.db_pool_max_size,
             connect_timeout_s=settings.db_connect_timeout_s,
+            expected_role=settings.expected_db_role,
         )
         if settings.database_url is not None
         else None

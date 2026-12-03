@@ -12,6 +12,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from psycopg.rows import tuple_row
 from psycopg_pool import AsyncConnectionPool
 
+from app.persistence.identity import DbIdentity, RuntimeRoleError, read_identity
+
 logger = logging.getLogger(__name__)
 
 
@@ -39,7 +41,11 @@ class Database:
         max_size: int = 5,
         connect_timeout_s: float = 5.0,
         application_name: str = "lead-triage-api",
+        expected_role: str | None = None,
     ) -> None:
+        self.expected_role = expected_role
+        # Identity of the most recently opened pool connection (safe diagnostics only).
+        self.last_identity: DbIdentity | None = None
         self._conninfo = build_conninfo(
             url, connect_timeout_s=connect_timeout_s, application_name=application_name
         )
@@ -49,8 +55,19 @@ class Database:
             max_size=max_size,
             open=False,
             kwargs={"autocommit": True, "row_factory": tuple_row},
+            configure=self._verify_identity,
             name=application_name,
         )
+
+    async def _verify_identity(self, conn) -> None:
+        """Fail closed: a connection with the wrong identity is discarded by the pool before
+        any application query can use it (psycopg_pool drops connections whose ``configure``
+        raises)."""
+        identity = await read_identity(conn, self.expected_role)
+        self.last_identity = identity
+        if identity.problems:
+            logger.error("database runtime role rejected", extra={"db_role": identity.public()})
+            raise RuntimeRoleError(f"database runtime role rejected: {identity.problems}")
 
     async def open(self) -> None:
         await self.pool.open(wait=False)

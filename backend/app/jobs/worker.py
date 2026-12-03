@@ -389,8 +389,25 @@ async def main_async(max_runtime_s: float | None) -> int:
         max_size=settings.db_pool_max_size,
         connect_timeout_s=settings.db_connect_timeout_s,
         application_name="lead-triage-worker",
+        expected_role=settings.expected_db_role,
     )
     await db.open()
+    try:
+        await db.pool.wait(timeout=settings.db_connect_timeout_s * 3)
+    except Exception:
+        identity = db.last_identity
+        if identity is not None and identity.problems:
+            logger.error(
+                "worker refuses to run: database runtime role rejected",
+                extra={"db_role": identity.public()},
+            )
+            await db.close()
+            return 3
+        logger.exception("worker could not connect to the database")
+        await db.close()
+        return 1
+    if db.last_identity is not None:
+        logger.info("worker database identity", extra={"db_role": db.last_identity.public()})
     orchestrator, closers = build_production_orchestrator(settings, db)
     webhook_service, close_webhooks = build_webhook_service(db)
     closers.append(close_webhooks)
@@ -407,7 +424,6 @@ async def main_async(max_runtime_s: float | None) -> int:
     )
     _install_signal_handlers(worker)
     try:
-        await db.pool.wait(timeout=settings.db_connect_timeout_s * 3)
         await worker.run()
     except Exception:
         logger.exception("worker crashed; unfinished jobs are recovered after lease expiry")

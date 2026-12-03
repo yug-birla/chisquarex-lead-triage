@@ -19,6 +19,8 @@ AppEnv = Literal["dev", "test", "prod"]
 AppRole = Literal["api", "worker"]
 DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 MIN_OPERATOR_SECRET_CHARS = 32
+DEFAULT_PROD_DB_ROLE = "app_runtime"
+FORBIDDEN_DB_ROLES = frozenset({"postgres", "supabase_admin", "service_role", "app_backend"})
 # Repo-root .env for local development; absent (and ignored) in containers and CI.
 REPO_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
@@ -40,6 +42,10 @@ class Settings(BaseSettings):
 
     # Database: deployed processes must use the Supavisor session pooler (C-4).
     database_url: SecretStr | None = None
+    # Restricted runtime login (M14.1): a LOGIN role that inherits the NOLOGIN group
+    # app_backend from migration 0001. Enforced in prod (default app_runtime); in dev/test it is
+    # enforced only when set, because the integration tests connect as the migration owner.
+    db_runtime_role: str | None = None
     db_pool_max_size: int = 5
     db_connect_timeout_s: float = 5.0
     ready_timeout_s: float = 3.0
@@ -132,6 +138,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate(self) -> Settings:
+        if self.expected_db_role in FORBIDDEN_DB_ROLES:
+            raise ValueError("DB_RUNTIME_ROLE must name the restricted runtime login role")
         if self.database_url is not None:
             validate_database_url(self.database_url.get_secret_value(), self.app_env)
         if self.app_env == "prod":
@@ -152,6 +160,12 @@ class Settings(BaseSettings):
             if not self.frontend_origin.startswith("https://"):
                 raise ValueError("FRONTEND_ORIGIN must be an https:// origin in production")
         return self
+
+    @property
+    def expected_db_role(self) -> str | None:
+        if self.db_runtime_role:
+            return self.db_runtime_role.strip()
+        return DEFAULT_PROD_DB_ROLE if self.app_env == "prod" else None
 
     @property
     def cors_origins(self) -> list[str]:
