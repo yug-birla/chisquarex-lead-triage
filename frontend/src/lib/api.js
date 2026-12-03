@@ -160,3 +160,20 @@ export const getWebhookAttempts = (leadId, options) =>
 
 export const retryWebhook = (leadId, options = {}) =>
   apiFetch(`/api/leads/${encodeURIComponent(leadId)}/webhook/retry`, { method: 'POST', ...options });
+
+// ---------------------------------------------------------------- human review (plan §7.5)
+
+/** Approve or reject a NEEDS_REVIEW lead. `edited_fields` holds only the changed fields. */
+export function reviewLead(leadId, { action, reviewer_label, edited_fields }, options = {}) {
+  const body = { action };
+  if (reviewer_label) body.reviewer_label = reviewer_label;
+  if (edited_fields && Object.keys(edited_fields).length) body.edited_fields = edited_fields;
+  return apiFetch(`/api/leads/${encodeURIComponent(leadId)}/review`, {
+    method: 'POST',
+    body,
+    ...options,
+  });
+}
+
+export const getReviewHistory = (leadId, options) =>
+  apiFetch(`/api/leads/${encodeURIComponent(leadId)}/review-history`, options);

@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { BackIcon, CheckIcon, CrossIcon } from '../components/Icons.jsx';
 import KeyValue from '../components/KeyValue.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import Panel from '../components/Panel.jsx';
+import ReviewEditor, { ENRICHMENT_BACKED, ReviewResult } from '../components/ReviewEditor.jsx';
+import ReviewHistory from '../components/ReviewHistory.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import Timeline from '../components/Timeline.jsx';
 import WebhookDelivery from '../components/WebhookDelivery.jsx';
@@ -102,14 +105,35 @@ function DetailBody({ data, onChange }) {
   const email = data.enrichment_checks.find((c) => c.check_type === 'EMAIL_DOMAIN');
   const website = data.enrichment_checks.find((c) => c.check_type === 'WEBSITE');
   const p = data.processing;
+  const [reviewResult, setReviewResult] = useState(null);
+  const edited = new Set(
+    data.reviewed && data.original_extraction
+      ? FIELDS.map(([k]) => k).filter((k) => data.extracted?.[k] !== data.original_extraction[k])
+      : [],
+  );
+  const unverified = ENRICHMENT_BACKED.filter((k) => edited.has(k));
+  const label = (key, text) =>
+    edited.has(key) ? (
+      <>
+        {text} <span className="badge review-tag" data-tone="lime">Reviewer</span>
+      </>
+    ) : text;
 
   return (
+    <>
+    {reviewResult && <ReviewResult result={reviewResult} />}
+    {data.reviewable && !reviewResult && (
+      <ReviewEditor key={data.updated_at} leadId={data.lead_id} base={data.extracted}
+        onReviewed={(r) => { setReviewResult(r); onChange(); }} />
+    )}
     <div className="detail-cols">
       <div className="stack">
         <Panel title="Lead fields"
-          note={data.reviewed ? 'Final values after human review' : 'Final values, currently identical to the AI extraction'}>
+          note={data.reviewed
+            ? `Final values after human review (v${data.latest_review?.version ?? 1} by ${data.latest_review?.reviewer_label ?? 'reviewer'}). Fields marked Reviewer were changed by a human.`
+            : 'Final values, currently identical to the AI extraction'}>
           {data.extracted ? (
-            <KeyValue rows={FIELDS.map(([key, label]) => [label, fieldValue(key, data.extracted)])} />
+            <KeyValue rows={FIELDS.map(([key, text]) => [label(key, text), fieldValue(key, data.extracted)])} />
           ) : (
             <p className="cell-muted">No extraction has been stored yet.</p>
           )}
@@ -120,6 +144,7 @@ function DetailBody({ data, onChange }) {
         </Panel>
 
         <Panel title="Original AI extraction" className="late-sm"
+          actions={<span className="badge" data-tone="grey">Immutable · AI output</span>}
           note="Stored once and never edited. Reviewer changes are kept separately.">
           {data.original_extraction ? (
             <KeyValue rows={[
@@ -143,7 +168,13 @@ function DetailBody({ data, onChange }) {
           )}
         </Panel>
 
-        <Panel title="Verification" note="Live DNS/MX and website checks">
+        <Panel title="Verification" note="Live DNS/MX and website checks, run by the pipeline on the AI-extracted values">
+          {unverified.length > 0 && (
+            <p className="review-warning" role="note">
+              The reviewer changed {unverified.map((k) => (k === 'email' ? 'the email' : 'the company domain')).join(' and ')}.
+              The evidence below belongs to the original AI value; the corrected value has not been verified.
+            </p>
+          )}
           <EmailCheck check={email} />
           <WebsiteCheck check={website} />
         </Panel>
@@ -164,9 +195,20 @@ function DetailBody({ data, onChange }) {
           ]} />
         </Panel>
 
-        <WebhookDelivery leadId={data.lead_id} leadWebhookStatus={data.webhook_status} onChange={onChange} />
+        {(data.reviewed || data.latest_review) && (
+          <ReviewHistory leadId={data.lead_id} refreshKey={data.updated_at} />
+        )}
+
+        {data.status === 'REJECTED' && data.reviewed ? (
+          <Panel title="Webhook delivery" note="Rejected leads are never sent">
+            <p className="cell-muted">No webhook delivery was created for this lead.</p>
+          </Panel>
+        ) : (
+          <WebhookDelivery key={data.updated_at} leadId={data.lead_id} leadWebhookStatus={data.webhook_status} onChange={onChange} />
+        )}
       </div>
     </div>
+    </>
   );
 }
 

@@ -6,7 +6,7 @@ import Pagination from '../components/Pagination.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { EmptyState, ErrorState, LoadingState } from '../components/States.jsx';
 import { exportUrl, listLeads } from '../lib/api.js';
-import { INTENT_LABELS, SOURCE_LABELS, formatDateTime, shortId } from '../lib/format.js';
+import { INTENT_LABELS, SOURCE_LABELS, formatConfidence, formatDateTime, shortId } from '../lib/format.js';
 import { readFilters, toApiParams, updateFilters } from '../lib/leadQuery.js';
 import { useApi } from '../lib/useApi.js';
 
@@ -61,7 +61,11 @@ export default function LeadManagementPage() {
       {data && (
         <>
           {data.items.length === 0 ? (
-            hasFilters ? (
+            activeStatus === 'NEEDS_REVIEW' && Object.keys(filters).filter((k) => !['page', 'page_size', 'sort', 'status'].includes(k)).length === 0 ? (
+              <EmptyState title="Review queue is empty">
+                No leads are waiting for a human decision. Leads routed to Needs review appear here.
+              </EmptyState>
+            ) : hasFilters ? (
               <EmptyState title="No leads match these filters"
                 action={<button type="button" className="btn" onClick={() => setSearchParams(new URLSearchParams())}>Clear filters</button>}>
                 Try a broader search or another status.
@@ -73,7 +77,9 @@ export default function LeadManagementPage() {
               </EmptyState>
             )
           ) : (
-            <LeadTable items={data.items} busy={loading} />
+            activeStatus === 'NEEDS_REVIEW'
+              ? <ReviewQueueTable items={data.items} busy={loading} />
+              : <LeadTable items={data.items} busy={loading} />
           )}
           <Pagination
             page={data.page}
@@ -199,3 +205,69 @@ function LeadTable({ items, busy }) {
   );
 }
 
+
+const MISSING_LABELS = {
+  contact_name: 'Name', email: 'Email', company_name: 'Company', company_domain: 'Domain', budget: 'Budget',
+};
+
+/** Fact fields with no value on the lead (mirrors the backend's missing_fields rule). */
+export function missingInfo(lead) {
+  return Object.keys(MISSING_LABELS).filter((k) => lead[k] === null || lead[k] === undefined || lead[k] === '');
+}
+
+function ReviewQueueTable({ items, busy }) {
+  return (
+    <div className="table-wrap" aria-busy={busy}>
+      <table className="table review-queue" aria-label="Review queue">
+        <thead>
+          <tr>
+            <th scope="col">Lead</th>
+            <th scope="col">Contact</th>
+            <th scope="col">Company</th>
+            <th scope="col">Intent</th>
+            <th scope="col">Source</th>
+            <th scope="col">Confidence</th>
+            <th scope="col">Missing information</th>
+            <th scope="col">Submitted</th>
+            <th scope="col"><span className="visually-hidden">Review</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((lead) => {
+            const missing = missingInfo(lead);
+            return (
+              <tr key={lead.lead_id}>
+                <td data-label="Lead">
+                  <Link className="cell-id" to={`/leads/${lead.lead_id}`} title={lead.lead_id}>{shortId(lead.lead_id)}</Link>
+                </td>
+                <td className="cell-clip" data-label="Contact">
+                  <span className="cell-strong">{lead.contact_name || '—'}</span>
+                  {lead.email && <div className="cell-muted">{lead.email}</div>}
+                </td>
+                <td className="cell-clip" data-label="Company">{lead.company_name || <span className="cell-muted">—</span>}</td>
+                <td data-label="Intent">{INTENT_LABELS[lead.intent] || '—'}</td>
+                <td data-label="Source">{SOURCE_LABELS[lead.source] || lead.source}</td>
+                <td className="num" data-label="Confidence">
+                  {lead.confidence_score === null || lead.confidence_score === undefined ? '—' : formatConfidence(lead.confidence_score)}
+                </td>
+                <td data-label="Missing">
+                  {missing.length === 0 ? <span className="cell-muted">None</span> : (
+                    <span className="missing-chips">
+                      {missing.map((k) => <span key={k} className="badge" data-tone="amber">{MISSING_LABELS[k]}</span>)}
+                    </span>
+                  )}
+                </td>
+                <td className="cell-muted num" data-label="Submitted">{formatDateTime(lead.created_at)}</td>
+                <td>
+                  <Link className="btn btn-sm btn-primary" to={`/leads/${lead.lead_id}`}>
+                    Review<span className="visually-hidden"> lead {shortId(lead.lead_id)}</span>
+                  </Link>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
