@@ -61,7 +61,8 @@ $body = '{"source": "email", "raw_text": "Hi, I am Priya Sharma, operations lead
 $body | curl.exe -X POST https://chisquarex-api.onrender.com/api/ingest -H "Content-Type: application/json" --data-binary "@-"
 ```
 
-The sample uses a synthetic person and a reserved `.example` domain. Its DNS and website checks
+Both commands were run against the live API on 2026-12-04: the first call returned `201`, the
+repeat returned `200` with `duplicate: true`. The sample uses a synthetic person and a reserved `.example` domain. Its DNS and website checks
 are expected to fail, so the lead is routed to `NEEDS_REVIEW` with the failures listed in
 `enrichment_errors`.
 
