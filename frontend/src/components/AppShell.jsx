@@ -21,7 +21,7 @@ const RAIL_STATUS = {
   offline: ['offline', 'API unreachable', 'Health check failed'],
 };
 
-export default function AppShell({ children }) {
+export default function AppShell({ children, showSignIn = true }) {
   const api = useApiStatus();
   const { mode, base } = useMode();
   const [state, title, detail] = RAIL_STATUS[api.status] || RAIL_STATUS.checking;
@@ -42,12 +42,12 @@ export default function AppShell({ children }) {
             <span className="health-dot" data-state={state}>{title}</span>
             <span>{detail}</span>
           </div>
-          {mode === 'public' ? <PublicAccountBox /> : <AccountBox />}
+          {mode === 'public' ? <PublicAccountBox showSignIn={showSignIn} /> : <AccountBox />}
           <span>v0.1.0</span>
         </div>
       </aside>
       <div className="main">
-        {mode === 'public' && <EvaluationNotice />}
+        {mode === 'public' && <EvaluationNotice showSignIn={showSignIn} />}
         <ApiStatusNotice {...api} />
         <main className="page" id="content">
           {children}
@@ -58,21 +58,21 @@ export default function AppShell({ children }) {
 }
 
 // M15.1: the public dashboard is one shared demo workspace.
-function EvaluationNotice() {
+function EvaluationNotice({ showSignIn }) {
   return (
     <div className="banner banner-info eval-notice" role="note" aria-label="Public evaluation workspace">
       <strong>Public evaluation workspace.</strong> Everything here is shared with every visitor.
-      Do not enter real customer or other sensitive information.{' '}
-      <Link to="/login">Sign in</Link> for a private workspace.
+      Do not enter real customer or other sensitive information.
+      {showSignIn && <> <Link to="/login">Sign in</Link> for a private workspace.</>}
     </div>
   );
 }
 
-function PublicAccountBox() {
+function PublicAccountBox({ showSignIn }) {
   return (
     <div className="account-box" aria-label="Account">
       <span>Shared evaluation workspace</span>
-      <Link className="btn btn-sm" to="/login">Sign in</Link>
+      {showSignIn && <Link className="btn btn-sm" to="/login">Sign in</Link>}
     </div>
   );
 }

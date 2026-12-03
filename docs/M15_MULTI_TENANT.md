@@ -285,3 +285,20 @@ nothing. Supabase has no legacy workspace (0003 created none there).
    `<origin>/overview` from §8).
 5. Push, deploy, then verify anonymously: `/` loads, `POST /api/ingest` with a synthetic lead
    lands in the evaluation workspace, a forged `X-Workspace-Id` is 403, `/api/me` is 401.
+
+---
+
+# M15.2 — Evaluation build and duplicate contract
+
+- **Build modes** (`frontend/src/lib/appMode.js`, `VITE_APP_MODE`):
+  - `evaluation`: the assignment deployment. Only the public dashboard. `/login`, `/signup`,
+    `/forgot-password`, `/reset-password` and `/app` fall back to `/`. No sign-in links. No
+    Supabase client is created, and every request is anonymous. The auth screens and
+    supabase-js are left out of the bundle at build time. `VITE_SUPABASE_*` are not needed.
+  - `saas` (default): public pages at `/` plus Supabase Auth and private `/app`, as in M15.1.
+- **Duplicates:** anonymous and signed-in callers get the full PS response for a duplicate. Dedup
+  is per workspace and the read runs under RLS, so it only returns a lead in the caller's
+  workspace. The response has no workspace id or provider logs. Website ingest keys stay
+  acknowledgement-only.
+- **Cloudflare Pages (evaluation deployment):** `VITE_APP_MODE=evaluation`,
+  `VITE_API_BASE_URL=<Render API origin>`.

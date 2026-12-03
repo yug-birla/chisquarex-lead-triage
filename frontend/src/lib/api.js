@@ -31,6 +31,11 @@ export function setApiMode(mode) {
   session.mode = mode === 'public' ? 'public' : 'customer';
 }
 
+/** Evaluation build (M15.2): every request is anonymous, including account calls. */
+export function setAnonymousOnly(locked) {
+  session.locked = Boolean(locked);
+}
+
 export function configureSession(next) {
   session = { ...session, ...next };
 }
@@ -53,7 +58,8 @@ async function authHeaders(token) {
  */
 export async function apiFetch(path, options = {}) {
   // Account calls (`authenticated`) always use the session, whatever page is open.
-  const anonymous = Boolean(options.anonymous) || (session.mode === 'public' && !options.authenticated);
+  const anonymous = Boolean(options.anonymous) || session.locked
+    || (session.mode === 'public' && !options.authenticated);
   const token = anonymous ? null : await session.getToken();
   try {
     return await rawFetch(path, options, anonymous ? {} : await authHeaders(token));

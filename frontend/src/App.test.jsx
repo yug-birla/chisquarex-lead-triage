@@ -143,3 +143,86 @@ describe('public evaluation mode (M15.1)', () => {
     expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
   });
 });
+
+describe('evaluation build (VITE_APP_MODE=evaluation, M15.2)', () => {
+  let api;
+  beforeEach(() => {
+    api = mockApi({
+      '/api/overview': () => json(EMPTY),
+      '/api/me': () => json(ME),
+      '/api/ready': () => json({ status: 'ready', checks: { db: 'ok', migrations: 'ok', llm_configured: true, webhook_configured: false } }),
+      '/api/settings/webhook': () => json({ configured: false, enabled: false, destination_redacted: null, adapter: null,
+        updated_at: null, recent_deliveries: { pending: 0, delivered: 0, failed: 0, total: 0, attempts: 0 } }),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const renderEval = (path, client = fakeAuthClient({ signedIn: false })) =>
+    renderWithAuth(<App appMode="evaluation" />, { path, client });
+
+  it('opens the dashboard at / with the shared-workspace banner', async () => {
+    renderEval('/');
+    expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
+    expect(screen.getByRole('note', { name: 'Public evaluation workspace' }))
+      .toHaveTextContent(/do not enter real customer or other sensitive information/i);
+  });
+
+  it('renders no sign-in or sign-up link anywhere', async () => {
+    renderEval('/');
+    await screen.findByText('No leads yet');
+    expect(screen.queryByRole('link', { name: /sign in|sign up|create an account/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/sign in/i)).not.toBeInTheDocument();
+  });
+
+  it.each(['/login', '/signup', '/forgot-password', '/reset-password', '/app', '/app/leads'])(
+    'never shows an authentication screen at %s (falls back to the dashboard)',
+    async (path) => {
+      renderEval(path);
+      expect(await screen.findByRole('heading', { name: 'Pipeline overview' })).toBeInTheDocument();
+      for (const name of ['Sign in', 'Create your account', 'Reset your password', 'Set a new password']) {
+        expect(screen.queryByRole('heading', { name })).not.toBeInTheDocument();
+      }
+      expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+    },
+  );
+
+  it('sends no session or workspace header with data requests, even if a session exists', async () => {
+    renderEval('/', fakeAuthClient({ signedIn: true }));
+    await screen.findByText('No leads yet');
+    const data = api.calls.filter((c) => c.url.pathname.startsWith('/api/') && c.url.pathname !== '/api/health');
+    expect(data.length).toBeGreaterThan(0);
+    for (const call of data) {
+      expect(call.init.headers.Authorization).toBeUndefined();
+      expect(call.init.headers['X-Workspace-Id']).toBeUndefined();
+    }
+  });
+
+  it('has no auth client in the built configuration, so no account lookup happens', async () => {
+    renderEval('/', null);
+    await screen.findByText('No leads yet');
+    expect(api.calls.some((c) => c.url.pathname === '/api/me')).toBe(false);
+  });
+
+  it('keeps the public settings page free of workspace administration', async () => {
+    renderEval('/settings');
+    await screen.findByText('Connected');
+    expect(api.calls.some((c) => c.url.pathname.startsWith('/api/workspace'))).toBe(false);
+  });
+});
+
+describe('SaaS build keeps authentication (M15.2)', () => {
+  beforeEach(() => mockApi({ '/api/overview': () => json(EMPTY), '/api/me': () => json(ME) }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([['/login', 'Sign in'], ['/signup', 'Create your account'], ['/forgot-password', 'Reset your password']])(
+    'renders %s', async (path, heading) => {
+      renderWithAuth(<App appMode="saas" />, { path, client: fakeAuthClient({ signedIn: false }) });
+      expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+    },
+  );
+
+  it('keeps /app private and offers sign-in from the public pages', async () => {
+    renderWithAuth(<App appMode="saas" />, { path: '/app', client: fakeAuthClient({ signedIn: false }) });
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  });
+});

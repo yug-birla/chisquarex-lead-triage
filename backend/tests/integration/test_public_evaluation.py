@@ -180,19 +180,82 @@ def test_anonymous_ingest_succeeds_and_is_stored_only_in_evaluation_workspace(
         assert app.get(f"/api/leads/{body['lead_id']}{path}").status_code == 200, path
 
 
-def test_anonymous_duplicate_ingest_reveals_no_lead_contents(app):
+PS_KEYS = {"lead_id", "status", "extracted", "enrichment", "routing_reason"}
+
+
+def test_anonymous_duplicate_returns_the_evaluation_lead_in_the_ps_contract(app):
     text = f"{NORTHSTAR} dup {tag()}"
     first = app.post("/api/ingest", json={"source": "email", "raw_text": text})
     assert first.status_code == 201, first.text
     again = app.post("/api/ingest", json={"source": "email", "raw_text": text})
     assert again.status_code == 200, again.text
     body = again.json()
+    assert PS_KEYS <= set(body)
     assert body["duplicate"] is True and body["lead_id"] == first.json()["lead_id"]
-    assert set(body) == {
-        "accepted", "duplicate", "duplicate_match_reason", "lead_id", "submission_id", "request_id"
+    for key in ("status", "extracted", "enrichment", "routing_reason"):
+        assert body[key] == first.json()[key], key
+    # No internal tenancy or provider details in the contract.
+    assert set(body) == PS_KEYS | {
+        "pipeline_run_id", "processing_status", "webhook_status", "extraction_outcome",
+        "submission_id", "duplicate", "duplicate_match_reason", "request_id",
     }  # fmt: skip
-    for leaked in ("Northstar", "northstar", "summary", "status", "email", "company"):
-        assert leaked not in again.text.replace("duplicate_match_reason", "")
+    assert "workspace" not in again.text and "llm_call" not in again.text
+
+
+def raw_texts(owner_url, workspace_id):
+    with psycopg.connect(owner_url, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT ON (lead_id) lead_id, source, raw_text FROM app.submissions"
+            " WHERE workspace_id = %s ORDER BY lead_id, received_at",
+            (workspace_id,),
+        ).fetchall()
+    return [(str(r[0]), r[1], r[2]) for r in rows]
+
+
+def test_anonymous_duplicate_cannot_retrieve_legacy_or_customer_leads(
+    seeded, owner_url, workspaces
+):
+    client, _, _, _ = seeded
+    for name in ("a", "b", "legacy"):
+        for lead_id, source, text in raw_texts(owner_url, workspaces[name]):
+            r = client.post("/api/ingest", json={"source": source, "raw_text": text})
+            assert r.status_code in (201, 202), (name, r.text)  # a new lead, never a match
+            body = r.json()
+            assert body["duplicate"] is False and body["lead_id"] != lead_id
+            assert lead_id not in r.text
+            assert workspace_of(owner_url, body["lead_id"]) == workspaces["eval"]
+
+
+def test_customer_duplicates_stay_inside_the_customer_workspace(seeded, owner_url, workspaces):
+    client, ha, hb, _ = seeded
+    # Own resubmission: full contract for the caller's own lead.
+    (a_lead, a_source, a_text), *_ = raw_texts(owner_url, workspaces["a"])
+    own = client.post("/api/ingest", json={"source": a_source, "raw_text": a_text}, headers=ha)
+    assert own.status_code == 200, own.text
+    assert own.json()["duplicate"] is True and PS_KEYS <= set(own.json())
+    # B submitting A's exact text gets a new lead in B, never A's lead.
+    cross = client.post("/api/ingest", json={"source": a_source, "raw_text": a_text}, headers=hb)
+    assert cross.status_code in (201, 202), cross.text
+    assert cross.json()["duplicate"] is False and cross.json()["lead_id"] != a_lead
+    assert workspace_of(owner_url, cross.json()["lead_id"]) == workspaces["b"]
+    # The evaluation workspace's leads are equally out of reach for a customer.
+    pub = ingest(client, {}, f"{NORTHSTAR} pub-dup {tag()}")
+    text = raw_texts(owner_url, workspaces["eval"])
+    pub_text = next(t for lid, _, t in text if lid == pub["lead_id"])
+    r = client.post("/api/ingest", json={"source": "email", "raw_text": pub_text}, headers=ha)
+    assert r.json()["duplicate"] is False and r.json()["lead_id"] != pub["lead_id"]
+
+
+def test_ingest_key_duplicates_stay_acknowledgement_only(seeded, owner_url, workspaces):
+    client, ha, _, _ = seeded
+    created = client.post("/api/workspace/ingest-keys", json={"label": "site"}, headers=ha)
+    assert created.status_code == 201, created.text
+    key = {"X-Ingest-Key": created.json()["key"]}
+    (a_lead, a_source, a_text), *_ = raw_texts(owner_url, workspaces["a"])
+    r = client.post("/api/ingest", json={"source": a_source, "raw_text": a_text}, headers=key)
+    assert r.status_code == 202, r.text
+    assert set(r.json()) == {"accepted", "submission_id", "request_id"}
+    assert a_lead not in r.text and "extracted" not in r.text and "status" not in r.text
 
 
 def test_anonymous_full_evaluation_flow_review_batch_sse_export(app, owner_url, workspaces):

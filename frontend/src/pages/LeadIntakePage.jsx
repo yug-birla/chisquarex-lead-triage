@@ -202,22 +202,6 @@ function SingleLead() {
 }
 
 function IngestResult({ result }) {
-  if (result.accepted && result.duplicate) {
-    // M15.1: anonymous resubmissions are acknowledged with ids only (no lead contents echoed).
-    return (
-      <Panel title="Result">
-        <div className="result-head">
-          <span className="badge">Duplicate of an existing lead</span>
-          <AppLink className="btn" to={`/leads/${result.lead_id}`}>
-            Open lead {shortId(result.lead_id)}
-          </AppLink>
-        </div>
-        <p className="reason">
-          This lead was already submitted, so it was recorded as a duplicate submission. Open the lead to see it.
-        </p>
-      </Panel>
-    );
-  }
   const ext = result.extracted;
   const enr = result.enrichment;
   const done = result.processing_status === 'COMPLETED';
