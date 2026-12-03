@@ -416,15 +416,61 @@ def test_previous_versions_are_preserved(client, db_url):
     assert history["review_versions"][1]["delivery_id"] is None
 
 
-def test_review_versions_are_append_only_for_the_app_role(db_url):
-    grants = query(
+APPEND_ONLY = (
+    "submissions", "extraction_results", "enrichment_results", "llm_call_logs",
+    "review_versions", "webhook_attempts", "audit_events", "batch_events",
+)  # fmt: skip
+
+
+async def test_review_runs_and_history_is_immutable_as_app_backend(db, db_url, client):
+    """Behavioural least-privilege check (plan §6.3, AD-12), not a catalog lookup.
+
+    The real approval transaction runs under ``SET LOCAL ROLE app_backend``; afterwards that
+    role must be refused UPDATE and DELETE on the version it just wrote and on every other
+    append-only table. Fails (never skips) if the role is missing or is privileged.
+    """
+    (role,) = query(
         db_url,
-        "SELECT privilege_type FROM information_schema.role_table_grants"
-        " WHERE table_schema = 'app' AND table_name = 'review_versions'"
-        " AND grantee = 'app_backend'",
+        "SELECT rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = 'app_backend'",
+    ) or [None]
+    assert role is not None, "app_backend role missing: migration 0001 did not create it"
+    assert role == (False, False, False), f"app_backend must be unprivileged NOLOGIN, got {role}"
+
+    lead = ingest_review_lead(client)
+    async with db.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("SET LOCAL ROLE app_backend")
+            cur = await conn.execute("SELECT current_user")
+            assert (await cur.fetchone())[0] == "app_backend"
+            outcome = await apply_review(
+                conn, lead["lead_id"], action="APPROVE", reviewer_label="least-privilege",
+                edited_fields={"budget": "$9k"},
+            )  # fmt: skip
+        assert outcome.status == "APPROVED" and outcome.delivery_id is not None
+
+        for table in APPEND_ONLY:
+            for statement in (
+                f"UPDATE app.{table} SET {{col}} = {{col}}",
+                f"DELETE FROM app.{table}",
+            ):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    async with conn.transaction():
+                        await conn.execute("SET LOCAL ROLE app_backend")
+                        cur = await conn.execute(
+                            "SELECT column_name FROM information_schema.columns"
+                            " WHERE table_schema = 'app' AND table_name = %s LIMIT 1",
+                            (table,),
+                        )
+                        col = (await cur.fetchone())[0]
+                        await conn.execute(statement.format(col=col))
+
+    # The version written as app_backend is intact.
+    (row,) = query(
+        db_url,
+        "SELECT reviewer_label, final_fields->>'budget' FROM app.review_versions WHERE id = %s",
+        (outcome.review_version_id,),
     )
-    if grants:  # role exists in this database
-        assert {g[0] for g in grants} == {"SELECT", "INSERT"}
+    assert row == ("least-privilege", "$9k")
 
 
 async def test_failure_mid_transaction_rolls_everything_back(db, db_url, client, monkeypatch):
