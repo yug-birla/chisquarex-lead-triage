@@ -181,3 +181,53 @@ def test_factory_registers_both_providers_when_model_secrets_are_empty(monkeypat
         ("GeminiAdapter", ["gemini-1"]),
         ("GroqAdapter", ["default"]),
     ]
+
+
+# ---------------------------------------------------------------- FRONTEND_ORIGINS allowlist
+
+EVAL_ORIGIN = "https://chisquarex-eval.pages.dev"
+SAAS_ORIGIN = "https://chisquarex-app.pages.dev"
+
+
+def test_frontend_origins_allowlist_replaces_single_origin_in_production():
+    settings = prod(frontend_origins=f" {EVAL_ORIGIN}, {SAAS_ORIGIN}/ ,{EVAL_ORIGIN}")
+    assert settings.cors_origins == [EVAL_ORIGIN, SAAS_ORIGIN]  # normalized, deduplicated
+
+
+def test_single_frontend_origin_remains_supported():
+    assert prod(frontend_origin=SAAS_ORIGIN).cors_origins == [SAAS_ORIGIN]
+
+
+@pytest.mark.parametrize(
+    ("origins", "message"),
+    [
+        (f"{EVAL_ORIGIN},http://chisquarex-app.pages.dev", "https"),
+        ("https://*.pages.dev", "invalid frontend origin"),
+        ("*", "invalid frontend origin"),
+        (f"{EVAL_ORIGIN},*", "invalid frontend origin"),
+        ("https://chisquarex-eval.pages.dev/path", "invalid frontend origin"),
+        ("https://chisquarex-eval.pages.dev?x=1", "invalid frontend origin"),
+        ("https://user:pw@chisquarex-eval.pages.dev", "invalid frontend origin"),
+        ("chisquarex-eval.pages.dev", "invalid frontend origin"),
+        ("ftp://chisquarex-eval.pages.dev", "invalid frontend origin"),
+        ("https://chisquarex-eval.pages.dev:99999", "invalid frontend origin"),
+        ("https://chisquarex eval.pages.dev", "invalid frontend origin"),
+        (" , ", "at least one origin"),
+    ],
+)
+def test_production_rejects_unsafe_frontend_origins(origins, message):
+    with pytest.raises(ValidationError) as info:
+        prod(frontend_origins=origins)
+    assert message in str(info.value)
+
+
+def test_malformed_origins_are_rejected_outside_production_too():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, frontend_origins="https://*.example.com")
+
+
+def test_local_development_origins_keep_working():
+    settings = Settings(_env_file=None, frontend_origins="http://127.0.0.1:5191")
+    assert settings.cors_origins == [
+        "http://127.0.0.1:5191", "http://localhost:5173", "http://127.0.0.1:5173",
+    ]  # fmt: skip

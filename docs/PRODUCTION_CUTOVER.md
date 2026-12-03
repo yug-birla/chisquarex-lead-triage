@@ -32,7 +32,9 @@ variable.
 | `OPERATOR_SECRET` | **required secret** (API only) | 32+ characters; reserved for platform administration (M15: grants no customer access) |
 | `SUPABASE_URL` | **required config** (API only) | `https://<ref>.supabase.co`; user tokens are verified against its JWKS (M15) |
 | `APP_ENV=prod` | required config | |
-| `FRONTEND_ORIGIN` | required config (API only) | Must be the `https://` origin of the frontend |
+| `FRONTEND_ORIGINS` | required config (API only) | Comma-separated **exact** origin allowlist, e.g. `https://<eval-project>.pages.dev,https://<saas-project>.pages.dev`. Each entry must be a bare `https://host[:port]`. Wildcards, paths, queries, credentials and `http://` are rejected at startup. Preview deployments (`<hash>.<project>.pages.dev`) are **not** allowed unless listed exactly. When set, it replaces `FRONTEND_ORIGIN`. |
+| `FRONTEND_ORIGIN` | legacy single-origin config (API only) | Still supported (local development, single-frontend setups). Ignored when `FRONTEND_ORIGINS` is set. |
+| `PUBLIC_EVALUATION_MODE` | config (API only) | `true` for the login-free evaluation dashboard (M15.1) |
 | `DB_RUNTIME_ROLE=app_runtime` | config | This is already the prod default; set it explicitly anyway |
 | `GEMINI_API_KEY_1`, `GROQ_API_KEY` | secrets | Same as the worker |
 | `GITHUB_DISPATCH_TOKEN` | secret (API only, for dispatch) | Fine-grained PAT, this repo only, Actions: write |
@@ -41,7 +43,16 @@ variable.
 | `RUN_MIGRATIONS_ON_START` | must be `false` or unset | The runtime role cannot run DDL. Migrations run as owner. |
 | `GEMINI_MODEL`, `GROQ_MODEL` | optional | Leave unset for the defaults |
 
-The frontend build needs `VITE_API_BASE_URL`, `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. All three are public values. Never put a secret or service-role key there.
+### Frontend: two Cloudflare Pages projects, one API
+
+Both projects use root `frontend`, build command `npm run build`, output `dist`, and `NODE_VERSION=20`. All variables are public, build-time values. Never put a secret or service-role key in them.
+
+| Project | Build variables |
+|---|---|
+| ChiSquareX Evaluation (login-free) | `VITE_APP_MODE=evaluation`, `VITE_API_BASE_URL=https://<render-service>.onrender.com` |
+| ChiSquareX SaaS (signed-in app at `/app`) | `VITE_APP_MODE=saas`, `VITE_API_BASE_URL=https://<render-service>.onrender.com`, `VITE_SUPABASE_URL=https://<ref>.supabase.co`, `VITE_SUPABASE_PUBLISHABLE_KEY=<publishable key>` |
+
+On Render, set `FRONTEND_ORIGINS` to **both** production origins exactly. CORS preflight then succeeds for each origin, and any other origin gets no `Access-Control-Allow-Origin` header. That includes preview deployments, `http://` variants and look-alike hosts.
 
 M15 multi-tenancy adds migration 0003 and Supabase Auth settings. See docs/M15_MULTI_TENANT.md §8 for the full production order.
 

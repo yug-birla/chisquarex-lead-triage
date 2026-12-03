@@ -9,8 +9,9 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.persistence.dburl import validate_database_url
@@ -18,6 +19,43 @@ from app.persistence.dburl import validate_database_url
 AppEnv = Literal["dev", "test", "prod"]
 AppRole = Literal["api", "worker"]
 DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
+
+
+def parse_origin(value: str, *, require_https: bool) -> str:
+    """Validate one exact browser origin (``scheme://host[:port]``) and return it normalized.
+
+    Rejects wildcards, credentials, paths, queries, fragments and anything that is not a bare
+    origin, so the CORS allowlist can only ever contain exact origins (no pattern matching:
+    arbitrary preview deployments such as ``<hash>.<project>.pages.dev`` are never allowed
+    unless listed exactly).
+    """
+    raw = value.strip()
+    if not raw or "*" in raw or any(c.isspace() for c in raw):
+        raise ValueError(f"invalid frontend origin: {raw!r}")
+    parts = urlsplit(raw)
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError(f"invalid frontend origin: {raw!r}") from exc
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+        or "@" in parts.netloc
+    ):
+        raise ValueError(f"invalid frontend origin: {raw!r}")
+    if require_https and parts.scheme != "https":
+        raise ValueError(f"frontend origin must use https:// in production: {raw!r}")
+    host = parts.hostname.lower()
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    return f"{parts.scheme}://{host}" + (f":{port}" if port is not None else "")
+
+
 MIN_OPERATOR_SECRET_CHARS = 32
 DEFAULT_PROD_DB_ROLE = "app_runtime"
 FORBIDDEN_DB_ROLES = frozenset({"postgres", "supabase_admin", "service_role", "app_backend"})
@@ -39,6 +77,11 @@ class Settings(BaseSettings):
     app_role: AppRole = "api"
     log_level: str = "INFO"
     frontend_origin: str = "http://localhost:5173"
+    # Comma-separated exact-origin allowlist (e.g. the evaluation and SaaS Pages origins).
+    # When set it replaces FRONTEND_ORIGIN; FRONTEND_ORIGIN stays supported for single-origin
+    # and local setups.
+    frontend_origins: str | None = None
+    _allowed_origins: tuple[str, ...] = PrivateAttr(default=())
 
     # Database: deployed processes must use the Supavisor session pooler (C-4).
     database_url: SecretStr | None = None
@@ -158,7 +201,7 @@ class Settings(BaseSettings):
     @field_validator(
         "gemini_api_keys", "gemini_api_key_1", "gemini_api_key_2", "gemini_api_key_3",
         "groq_api_key", "database_url", "operator_secret", "github_dispatch_token",
-        "db_runtime_role", "supabase_url", mode="before",
+        "db_runtime_role", "supabase_url", "frontend_origins", mode="before",
     )  # fmt: skip
     @classmethod
     def _blank_means_unset(cls, value):
@@ -171,6 +214,8 @@ class Settings(BaseSettings):
     def _validate(self) -> Settings:
         if self.expected_db_role in FORBIDDEN_DB_ROLES:
             raise ValueError("DB_RUNTIME_ROLE must name the restricted runtime login role")
+        # Malformed or wildcard origins are rejected in every environment (https: see below).
+        self._allowed_origins = self._parse_origins(require_https=False)
         if self.database_url is not None:
             validate_database_url(self.database_url.get_secret_value(), self.app_env)
         if self.app_env == "prod":
@@ -188,11 +233,31 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"OPERATOR_SECRET must be at least {MIN_OPERATOR_SECRET_CHARS} characters"
                 )
-            if not self.frontend_origin.startswith("https://"):
-                raise ValueError("FRONTEND_ORIGIN must be an https:// origin in production")
+            # The production API only answers browsers on exact https origins. (The worker
+            # returned above: it serves no browser and needs no frontend origin.)
+            self._allowed_origins = self._parse_origins(require_https=True)
             if not self.supabase_url.startswith("https://"):
                 raise ValueError("SUPABASE_URL must be an https:// URL in production")
         return self
+
+    def _parse_origins(self, *, require_https: bool) -> tuple[str, ...]:
+        source, raw = (
+            ("FRONTEND_ORIGINS", self.frontend_origins.split(","))
+            if self.frontend_origins
+            else ("FRONTEND_ORIGIN", [self.frontend_origin])
+        )
+        entries = [entry for entry in raw if entry.strip()]
+        if not entries:
+            raise ValueError(f"{source} must list at least one origin")
+        origins: list[str] = []
+        for entry in entries:
+            try:
+                origin = parse_origin(entry, require_https=require_https)
+            except ValueError as exc:
+                raise ValueError(f"{source}: {exc}") from exc
+            if origin not in origins:
+                origins.append(origin)
+        return tuple(origins)
 
     @property
     def expected_db_role(self) -> str | None:
@@ -202,7 +267,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        origins = [self.frontend_origin.rstrip("/")]
+        origins = list(self._allowed_origins)
         if self.app_env != "prod":
             origins.extend(o for o in DEV_ORIGINS if o not in origins)
         return origins

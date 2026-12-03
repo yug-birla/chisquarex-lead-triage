@@ -218,3 +218,65 @@ def test_cors_rejects_unknown_origin(client):
 
 def test_api_works_without_origin_for_curl_clients(client):
     assert client.get("/api/health").status_code == 200
+
+
+# ---------------------------------------------------------------- two production origins
+
+EVAL_ORIGIN = "https://chisquarex-eval.pages.dev"
+SAAS_ORIGIN = "https://chisquarex-app.pages.dev"
+
+
+@pytest.fixture
+def prod_client():
+    settings = Settings(
+        _env_file=None,
+        app_env="prod",
+        frontend_origins=f"{EVAL_ORIGIN},{SAAS_ORIGIN}",
+        database_url="postgresql://app_runtime.ref:pw@aws-0-x.pooler.supabase.com:5432/postgres",
+        operator_secret="s" * 32,
+        supabase_url="https://ref.supabase.co",
+    )
+    with TestClient(create_app(settings)) as c:
+        yield c
+
+
+def _preflight(client, origin):
+    return client.options(
+        "/api/ingest",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, Authorization, X-Workspace-Id",
+        },
+    )
+
+
+@pytest.mark.parametrize("origin", [EVAL_ORIGIN, SAAS_ORIGIN])
+def test_preflight_and_simple_requests_work_for_both_approved_origins(prod_client, origin):
+    pre = _preflight(prod_client, origin)
+    assert pre.status_code == 200
+    assert pre.headers["access-control-allow-origin"] == origin
+    assert "POST" in pre.headers["access-control-allow-methods"]
+    assert "authorization" in pre.headers["access-control-allow-headers"].lower()
+    simple = prod_client.get("/api/health", headers={"Origin": origin})
+    assert simple.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in simple.headers
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        "https://abc123.chisquarex-eval.pages.dev",  # arbitrary preview deployment
+        "https://chisquarex-eval.pages.dev.evil.example",
+        "http://chisquarex-eval.pages.dev",  # same host over http
+        "http://localhost:5173",  # dev origin is not allowed in production
+        "null",
+    ],
+)
+def test_unapproved_origins_get_no_permissive_cors(prod_client, origin):
+    pre = _preflight(prod_client, origin)
+    assert "access-control-allow-origin" not in pre.headers
+    assert pre.status_code == 400  # Starlette refuses disallowed preflights
+    simple = prod_client.get("/api/health", headers={"Origin": origin})
+    assert "access-control-allow-origin" not in simple.headers
