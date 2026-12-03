@@ -108,3 +108,21 @@ Format: `## YYYY-MM-DD HH:MM IST — title`, followed by **Symptom**, **Root cau
 - **Symptom:** `PUT /api/settings/webhook` required `url`, and the API never returns the full URL (it is redacted, because Discord and Slack URLs carry their token in the path). Disabling delivery would therefore have required pasting the destination again.
 - **Fix:** Omitting `url` keeps the saved destination; `null` still removes it. The UI sends only `{enabled}` when the URL field is empty.
 - **Evidence:** `test_put_without_url_keeps_the_saved_destination`; Vitest "toggles delivery without resending the destination URL".
+
+## 2026-12-03 IST — Change-preview field name broke mid-word on phones (M13 visual QA)
+
+- **Symptom:** At 390 px the diff table's first column rendered "Emai / l".
+- **Root cause:** The diff table's `overflow-wrap: anywhere` (needed for long emails/URLs) also applied to the short field-name column.
+- **Fix:** `.diff-table td:first-child { white-space: nowrap; overflow-wrap: normal; }`.
+- **Evidence:** 390 px screenshot of the review panel after the fix.
+
+## 2026-12-03 IST — Intermittent failure in an existing frontend test (observed during M13, unresolved)
+
+- **Symptom:** `LeadManagementPage.test.jsx › renders the server page of leads with meaningful columns` failed in 2 of 7 full `vitest run`s and passed in the others; the assertion message was not captured in the failing runs.
+- **Status:** Not reproduced on demand. The M13 changes to that page only add a branch for `status=NEEDS_REVIEW`, which this test does not use. Suspected timing under parallel load (default 1 s `findBy` timeout); recorded rather than masked.
+
+## 2026-12-03 IST — Full backend run with the whole `.env` exported gave false failures (M13 process note)
+
+- **Symptom:** 5 failures + 2 errors (dispatch active, `/api/ready` checks, prod settings, missing `caplog`).
+- **Root cause:** Running pytest with every `.env` variable exported (and `-p no:logging`) leaks real settings into `Settings(_env_file=None)`. Not a code defect.
+- **Fix:** Export only `TEST_DATABASE_URL`. Result: 667 passed.
