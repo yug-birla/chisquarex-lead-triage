@@ -109,7 +109,8 @@ describe('Bulk CSV upload', () => {
     expect(post.init.body.get('file').name).toBe('leads.csv');
 
     const panel = (await screen.findByRole('heading', { name: /^Batch / })).closest('section');
-    const table = within(panel).getByRole('table');
+    // The batch detail (and its row table) loads after the heading renders, so wait for it.
+    const table = await within(panel).findByRole('table', {}, { timeout: 5000 });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(4);
     expect(within(rows[0]).getByRole('link', { name: /^Lead / })).toHaveAttribute('href', `/leads/${LEAD_ID}`);
