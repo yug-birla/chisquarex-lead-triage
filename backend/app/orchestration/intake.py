@@ -75,7 +75,7 @@ async def accept_submission(
         if lead_id is None:
             cur = await conn.execute(
                 "INSERT INTO app.leads (fingerprint, source, external_id) VALUES (%s, %s, %s)"
-                " ON CONFLICT (fingerprint) DO NOTHING RETURNING id",
+                " ON CONFLICT (workspace_id, fingerprint) DO NOTHING RETURNING id",
                 (fingerprint, request.source, request.external_id),
             )
             row = await cur.fetchone()

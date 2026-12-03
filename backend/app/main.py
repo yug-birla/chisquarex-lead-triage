@@ -1,7 +1,8 @@
 """FastAPI application factory (M1).
 
 Middleware order, outermost first:
-RequestContext (request ID, access log, last-resort 500) -> CORS -> body-size limit -> routes.
+RequestContext (request ID, access log, last-resort 500) -> CORS -> body-size limit -> auth
+(deny by default; binds the verified tenant scope) -> routes.
 """
 
 from __future__ import annotations
@@ -14,18 +15,23 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import batches, health, ingest, leads, review, webhooks
+from app.api import batches, health, ingest, leads, review, webhooks, workspace
+from app.api.auth_middleware import AuthMiddleware, StreamTickets
 from app.api.errors import install_error_handlers
 from app.api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 from app.config import Settings, get_settings
 from app.observability.logging import configure_logging
 from app.orchestration.services import PipelineServices, build_production_services
 from app.persistence.db import Database
+from app.security.auth import TokenVerifier, supabase_verifier
 
 logger = logging.getLogger(__name__)
 
 CORS_ALLOWED_HEADERS = [
     "Content-Type",
+    "Authorization",
+    "X-Workspace-Id",
+    "X-Ingest-Key",
     "X-Operator-Secret",
     "X-Intake-Channel",
     "X-Request-ID",
@@ -37,7 +43,10 @@ ServicesFactory = Callable[[Settings, Database], Awaitable[PipelineServices]]
 
 
 def create_app(
-    settings: Settings | None = None, *, services_factory: ServicesFactory | None = None
+    settings: Settings | None = None,
+    *,
+    services_factory: ServicesFactory | None = None,
+    auth_verifier: TokenVerifier | None = None,
 ) -> FastAPI:
     """``services_factory`` exists for tests; production always uses real providers."""
     settings = settings or get_settings()
@@ -80,8 +89,16 @@ def create_app(
     app.state.settings = settings
     app.state.db = db
     app.state.pipeline = None
+    # No verifier = every protected route answers 503 AUTH_NOT_CONFIGURED (fail closed).
+    app.state.auth_verifier = auth_verifier or (
+        supabase_verifier(settings.supabase_url, settings.auth_jwt_audience)
+        if settings.supabase_url
+        else None
+    )
+    app.state.stream_tickets = StreamTickets()
 
     install_error_handlers(app)
+    app.add_middleware(AuthMiddleware, get_state=lambda: app.state)
     app.add_middleware(
         BodySizeLimitMiddleware,
         json_limit=settings.max_json_body_bytes,
@@ -104,6 +121,7 @@ def create_app(
     app.include_router(batches.router)
     app.include_router(webhooks.router)
     app.include_router(review.router)
+    app.include_router(workspace.router)
     return app
 
 

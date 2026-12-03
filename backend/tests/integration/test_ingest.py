@@ -5,7 +5,6 @@ import uuid
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.domain.intake import IntakeRequest
@@ -14,6 +13,7 @@ from app.main import create_app
 from app.orchestration.intake import accept_submission
 from app.orchestration.pipeline import mark_unrecoverable
 from app.persistence.db import Database
+from tests.auth_support import DEFAULT_SCOPE, authed_client
 
 from .fakes import Harness, fallback_outcome, html, model_json
 
@@ -57,7 +57,7 @@ def harness():
 @pytest.fixture
 def client(db_url, harness):
     settings = Settings(_env_file=None, database_url=db_url, duplicate_wait_s=1.0)
-    with TestClient(create_app(settings, services_factory=harness.factory())) as c:
+    with authed_client(create_app(settings, services_factory=harness.factory())) as c:
         yield c
 
 
@@ -258,7 +258,7 @@ def test_same_email_different_inquiry_is_not_merged(client, harness):
 
 
 async def test_concurrent_identical_submissions_create_one_lead(db_url):
-    db = Database(db_url, max_size=10)
+    db = Database(db_url, default_scope=DEFAULT_SCOPE, max_size=10)
     await db.open()
     raw = unique("Concurrent hello from Asha at Bluefin")
     try:
@@ -283,7 +283,7 @@ def test_duplicate_of_lead_still_processing_returns_202(client, db_url):
     raw = unique("Pending lead from Ravi")
 
     async def create_pending():
-        db = Database(db_url)
+        db = Database(db_url, default_scope=DEFAULT_SCOPE)
         await db.open()
         try:
             async with db.connection() as conn:
@@ -350,7 +350,7 @@ async def test_resume_reuses_checkpoints_without_repeating_external_calls(db_url
     async def crashing_finalize(*args, **kwargs):
         raise ConnectionError("database connection lost during finalize")
 
-    db = Database(db_url)
+    db = Database(db_url, default_scope=DEFAULT_SCOPE)
     await db.open()
     try:
         async with db.connection() as conn:
@@ -394,7 +394,7 @@ async def test_resume_reuses_checkpoints_without_repeating_external_calls(db_url
 
 async def test_exhausted_attempts_route_lead_to_review(db_url):
     """C-05: no lead is left without a status after repeated infrastructure failure."""
-    db = Database(db_url)
+    db = Database(db_url, default_scope=DEFAULT_SCOPE)
     await db.open()
     try:
         async with db.connection() as conn:
@@ -427,7 +427,7 @@ async def test_exhausted_attempts_route_lead_to_review(db_url):
 def test_per_ip_rate_limit(db_url, harness):
     harness.extractor.script = lambda _: model_json(intent="SPAM")
     settings = Settings(_env_file=None, database_url=db_url, ingest_rate_per_minute=3)
-    with TestClient(create_app(settings, services_factory=harness.factory())) as c:
+    with authed_client(create_app(settings, services_factory=harness.factory())) as c:
         codes = [
             c.post("/api/ingest", json={"source": "dm", "raw_text": unique("x y z")}).status_code
             for _ in range(4)
@@ -438,6 +438,6 @@ def test_per_ip_rate_limit(db_url, harness):
 
 
 def test_ingest_without_database_is_503():
-    with TestClient(create_app(Settings(_env_file=None))) as c:
+    with authed_client(create_app(Settings(_env_file=None))) as c:
         response = c.post("/api/ingest", json={"source": "email", "raw_text": "hello"})
     assert response.status_code == 503

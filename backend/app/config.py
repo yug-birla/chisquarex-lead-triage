@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     db_connect_timeout_s: float = 5.0
     ready_timeout_s: float = 3.0
 
+    # Supabase Auth (M15): tokens are verified against <SUPABASE_URL>/auth/v1 JWKS.
+    supabase_url: str | None = None
+    auth_jwt_audience: str = "authenticated"
+
     # LLM providers (server-side only). Either GEMINI_API_KEYS="alias:key[,alias:key]" or
     # indexed GEMINI_API_KEY_1.._3. PC-04: only the first credential is used unless the owner
     # attests that the keys belong to separately entitled projects
@@ -148,7 +152,7 @@ class Settings(BaseSettings):
     @field_validator(
         "gemini_api_keys", "gemini_api_key_1", "gemini_api_key_2", "gemini_api_key_3",
         "groq_api_key", "database_url", "operator_secret", "github_dispatch_token",
-        "db_runtime_role", mode="before",
+        "db_runtime_role", "supabase_url", mode="before",
     )  # fmt: skip
     @classmethod
     def _blank_means_unset(cls, value):
@@ -167,7 +171,7 @@ class Settings(BaseSettings):
             required = (
                 ("database_url",)
                 if self.app_role == "worker"
-                else ("database_url", "operator_secret")
+                else ("database_url", "operator_secret", "supabase_url")
             )
             missing = [name for name in required if getattr(self, name) is None]
             if missing:
@@ -180,6 +184,8 @@ class Settings(BaseSettings):
                 )
             if not self.frontend_origin.startswith("https://"):
                 raise ValueError("FRONTEND_ORIGIN must be an https:// origin in production")
+            if not self.supabase_url.startswith("https://"):
+                raise ValueError("SUPABASE_URL must be an https:// URL in production")
         return self
 
     @property

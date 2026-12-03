@@ -5,6 +5,7 @@ import psycopg
 import pytest
 
 from app.persistence.migrate import apply_migrations, load_migrations
+from tests.auth_support import DEFAULT_WS, create_workspace, with_workspace
 
 
 def _reset_schema(url: str) -> None:
@@ -19,7 +20,10 @@ def db_url() -> str:
     _reset_schema(url)
     with psycopg.connect(url, autocommit=True) as conn:
         apply_migrations(conn, load_migrations())
-    return url
+    # M15: every test runs in one default workspace owned by the default test user; direct
+    # fixture connections are bound to it so their inserts get its workspace_id.
+    create_workspace(url, workspace_id=DEFAULT_WS)
+    return with_workspace(url, DEFAULT_WS)
 
 
 @pytest.fixture

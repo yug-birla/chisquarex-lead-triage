@@ -4,6 +4,7 @@ import pytest
 
 from app.llm.state import PostgresCredentialStateStore
 from app.persistence.db import Database
+from tests.auth_support import DEFAULT_SCOPE
 
 pytestmark = pytest.mark.integration
 
@@ -11,7 +12,7 @@ NOW = datetime(2026, 12, 2, 15, 0, tzinfo=UTC)
 
 
 async def test_cooldown_and_disable_are_shared_through_postgres(db_url):
-    db = Database(db_url)
+    db = Database(db_url, default_scope=DEFAULT_SCOPE)
     await db.open()
     try:
         api_view = PostgresCredentialStateStore(db)

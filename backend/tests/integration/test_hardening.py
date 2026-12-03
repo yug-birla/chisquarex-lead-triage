@@ -9,10 +9,10 @@ boundaries are fakes. Synthetic data only.
 import asyncio
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from tests.auth_support import authed_client
 
 from .fakes import model_json
 from .test_batches import (  # noqa: F401 - fixtures
@@ -36,7 +36,7 @@ def test_default_ingest_limit_allows_20_then_429(db_url, harness):
     settings = Settings(_env_file=None, database_url=db_url)
     assert settings.ingest_rate_per_minute == 20
     t = tag()
-    with TestClient(create_app(settings, services_factory=harness.factory())) as c:
+    with authed_client(create_app(settings, services_factory=harness.factory())) as c:
         codes = [
             c.post("/api/ingest", json={"source": "dm", "raw_text": f"spam {i} {t}"}).status_code
             for i in range(21)

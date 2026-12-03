@@ -23,6 +23,7 @@ from app.jobs.queue import (
 from app.jobs.worker import EXIT_BUDGET, EXIT_IDLE, Lane, Worker, WorkerConfig
 from app.orchestration.intake import accept_submission
 from app.persistence.db import Database
+from tests.auth_support import DEFAULT_SCOPE
 
 from .conftest import insert_lead, insert_submission
 from .fakes import Harness, html, model_json
@@ -70,7 +71,7 @@ def isolate_queue(db_url):
 
 @pytest.fixture
 async def db(db_url):
-    database = Database(db_url, max_size=10)
+    database = Database(db_url, default_scope=DEFAULT_SCOPE, max_size=10)
     await database.open()
     await database.pool.wait()
     yield database

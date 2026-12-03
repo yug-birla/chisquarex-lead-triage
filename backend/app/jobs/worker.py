@@ -51,6 +51,12 @@ from app.jobs.queue import (
     work_due_within,
 )
 from app.persistence.db import Database
+from app.persistence.tenant import (
+    SYSTEM_SCOPE,
+    enter_workspace_locally,
+    use_scope,
+    workspace_scope,
+)
 
 logger = logging.getLogger("app.worker")
 
@@ -238,14 +244,18 @@ class Worker:
 
     async def _sweep(self) -> None:
         try:
-            async with self.db.connection() as conn, conn.transaction():
-                for job in await sweep_exhausted(conn, self._handled_types):
-                    await self._handlers[job.job_type].on_exhausted(conn, job)
-                    self.report.swept += 1
-                    logger.warning(
-                        "job exhausted after lease expiry",
-                        extra={"job_id": str(job.id), "job_type": job.job_type},
-                    )
+            with use_scope(SYSTEM_SCOPE):
+                async with self.db.connection() as conn, conn.transaction():
+                    for job in await sweep_exhausted(conn, self._handled_types):
+                        # Settle the lead/delivery inside the job's own workspace (RLS), local
+                        # to this transaction; system scope never sees tenant tables.
+                        await enter_workspace_locally(conn, job.workspace_id)
+                        await self._handlers[job.job_type].on_exhausted(conn, job)
+                        self.report.swept += 1
+                        logger.warning(
+                            "job exhausted after lease expiry",
+                            extra={"job_id": str(job.id), "job_type": job.job_type},
+                        )
         except Exception:
             logger.exception("sweep failed; will retry next loop")
 
@@ -256,15 +266,21 @@ class Worker:
             if free <= 0 or not types:
                 continue
             try:
-                async with self.db.connection() as conn:
-                    jobs = await claim_jobs(
-                        conn, types, self.owner, free, self.config.lease_seconds
-                    )
+                with use_scope(SYSTEM_SCOPE):
+                    async with self.db.connection() as conn:
+                        jobs = await claim_jobs(
+                            conn, types, self.owner, free, self.config.lease_seconds
+                        )
             except Exception:
                 logger.exception("claim failed", extra={"lane": lane.name})
                 continue
             for job in jobs:
-                task = asyncio.create_task(self._execute(job), name=f"job:{job.id}")
+                if job.workspace_id is None:  # cannot happen (NOT NULL); never run unscoped
+                    logger.error("claimed job without workspace", extra={"job_id": str(job.id)})
+                    continue
+                # The task copies the context at creation: it runs in the job's workspace only.
+                with use_scope(workspace_scope(job.workspace_id)):
+                    task = asyncio.create_task(self._execute(job), name=f"job:{job.id}")
                 self._running[lane.name].add(task)
                 task.add_done_callback(self._running[lane.name].discard)
             total += len(jobs)
@@ -274,8 +290,11 @@ class Worker:
 
     async def _due(self) -> bool:
         try:
-            async with self.db.connection() as conn:
-                return await work_due_within(conn, self._handled_types, self.config.due_horizon_s)
+            with use_scope(SYSTEM_SCOPE):
+                async with self.db.connection() as conn:
+                    return await work_due_within(
+                        conn, self._handled_types, self.config.due_horizon_s
+                    )
         except Exception:
             logger.exception("due-work check failed")
             return True  # unsure: keep running rather than strand work

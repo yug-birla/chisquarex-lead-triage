@@ -45,11 +45,12 @@ class ClaimedJob:
     max_attempts: int
     locked_by: str | None
     last_error: str | None
+    workspace_id: Any = None
 
 
 _JOB_COLUMNS = (
     "j.id, j.job_type, j.submission_id, j.batch_row_id, j.delivery_id, j.trigger, j.status,"
-    " j.attempt_count, j.max_attempts, j.locked_by, j.last_error"
+    " j.attempt_count, j.max_attempts, j.locked_by, j.last_error, j.workspace_id"
 )
 # Fencing: ``%(attempt)s IS NULL`` keeps callers that do not track the attempt working.
 _OWNED = (
@@ -102,7 +103,8 @@ async def enqueue_job(
     cur = await conn.execute(
         "INSERT INTO app.job_queue (job_type, submission_id, batch_row_id, delivery_id, trigger,"
         " max_attempts, idempotency_key) VALUES (%s, %s, %s, %s, %s, %s, %s)"
-        " ON CONFLICT (idempotency_key) WHERE status IN ('QUEUED', 'RUNNING') DO NOTHING"
+        " ON CONFLICT (workspace_id, idempotency_key) WHERE status IN ('QUEUED', 'RUNNING')"
+        " DO NOTHING"
         " RETURNING id",
         (job_type, submission_id, batch_row_id, delivery_id, trigger, max_attempts,
          idempotency_key),

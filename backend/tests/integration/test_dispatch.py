@@ -8,13 +8,13 @@ import asyncio
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.jobs.dispatch import DispatchError, WorkerDispatcher
 from app.main import create_app
 from app.orchestration.services import make_services
 from app.persistence.db import Database
+from tests.auth_support import DEFAULT_SCOPE, authed_client
 
 from .fakes import Harness
 
@@ -41,7 +41,7 @@ def reset_signal(db_url):
 
 @pytest.fixture
 async def db(db_url):
-    database = Database(db_url, max_size=8)
+    database = Database(db_url, default_scope=DEFAULT_SCOPE, max_size=8)
     await database.open()
     await database.pool.wait()
     yield database
@@ -128,7 +128,7 @@ def test_ingest_failure_wakes_the_worker_without_delaying_the_response(db_url):
         return build
 
     settings = Settings(_env_file=None, database_url=db_url)
-    with TestClient(create_app(settings, services_factory=factory())) as client:
+    with authed_client(create_app(settings, services_factory=factory())) as client:
         response = client.post(
             "/api/ingest", json={"source": "email", "raw_text": "Dispatch probe 7f3a for M9."}
         )

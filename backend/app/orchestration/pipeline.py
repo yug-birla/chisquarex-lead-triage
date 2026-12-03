@@ -364,7 +364,7 @@ async def _finalize(
     cur = await conn.execute(
         "INSERT INTO app.webhook_deliveries (id, lead_id, event_type, pipeline_run_id, payload,"
         " idempotency_key) VALUES (%s, %s, 'lead.qualified', %s, %s, %s)"
-        " ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
+        " ON CONFLICT (workspace_id, idempotency_key) DO NOTHING RETURNING id",
         (delivery_id, context["lead_id"], pipeline_run_id, Jsonb(payload),
          qualified_idempotency_key(lead_id, str(pipeline_run_id))),
     )  # fmt: skip

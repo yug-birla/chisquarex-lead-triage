@@ -12,13 +12,13 @@ import uuid
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.jobs.handlers import BatchRowJobHandler, LeadJobHandler
 from app.jobs.worker import Lane, Worker, WorkerConfig
 from app.main import create_app
 from app.persistence.db import Database
+from tests.auth_support import DEFAULT_SCOPE, authed_client
 
 from .fakes import Harness, html, model_json
 
@@ -88,7 +88,7 @@ def harness():
 
 def make_client(db_url, harness, **settings):
     values = {"database_url": db_url, "batch_uploads_per_window": 1000} | settings
-    return TestClient(create_app(Settings(_env_file=None, **values),
+    return authed_client(create_app(Settings(_env_file=None, **values),
                                  services_factory=harness.factory()))  # fmt: skip
 
 
@@ -100,7 +100,7 @@ def client(db_url, harness):
 
 @pytest.fixture
 async def db(db_url):
-    database = Database(db_url, max_size=10)
+    database = Database(db_url, default_scope=DEFAULT_SCOPE, max_size=10)
     await database.open()
     await database.pool.wait()
     yield database

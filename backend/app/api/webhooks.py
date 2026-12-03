@@ -1,8 +1,8 @@
 """Webhook settings, delivery history and manual retry (plan §7.6, AD-29, AD-11).
 
-``PUT /api/settings/webhook`` requires the ``X-Operator-Secret`` header. The secret is compared
-in constant time against the server's ``OPERATOR_SECRET``; it is never stored, logged or
-returned. Repeated wrong secrets from one IP are throttled (5 per 15 minutes, then 429).
+Webhook configuration is per workspace (migration 0003). ``PUT /api/settings/webhook`` requires
+a verified user who is the *owner* of the active workspace; members can read it. The global
+``OPERATOR_SECRET`` is reserved for platform administration and never grants customer access.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from app.api.auth_middleware import principal_of
 from app.api.errors import ApiError
 from app.observability.audit import write_audit
 from app.orchestration.services import PipelineServices
@@ -102,7 +103,10 @@ def secret_matches(given: str, expected: str) -> bool:
 
 async def load_settings_view(conn) -> dict[str, Any]:
     cur = conn.cursor(row_factory=dict_row)
-    await cur.execute("SELECT url, enabled, updated_at FROM app.webhook_configs WHERE id = 1")
+    await cur.execute(
+        "SELECT url, enabled, updated_at FROM app.webhook_configs"
+        " WHERE workspace_id = app.current_workspace_id()"
+    )
     config = await cur.fetchone() or {"url": None, "enabled": False, "updated_at": None}
     await cur.execute(
         "SELECT count(*) FILTER (WHERE status = 'PENDING') AS pending,"
@@ -133,34 +137,6 @@ async def load_settings_view(conn) -> dict[str, Any]:
             "last_delivered_at": iso(stats["last_delivered_at"]),
         },
     }
-
-
-def _check_operator_secret(request: Request, services: PipelineServices) -> None:
-    ip = _client_ip(request)
-    blocked, retry = services.settings_bad_secret_per_ip.blocked(ip)
-    if blocked:
-        raise _rate_limited(retry, "Too many failed operator-secret attempts; try again later.")
-    expected = request.app.state.settings.operator_secret
-    if expected is None or not expected.get_secret_value():
-        raise ApiError(
-            "SERVICE_UNAVAILABLE",
-            "Webhook settings are read-only: OPERATOR_SECRET is not configured on the server.",
-            503,
-        )
-    given = request.headers.get(SECRET_HEADER)
-    if given and secret_matches(given, expected.get_secret_value()):
-        return
-    services.settings_bad_secret_per_ip.check(ip)  # count the failure
-    logger.warning(
-        "operator secret rejected", extra={"reason": "missing" if not given else "mismatch"}
-    )
-    if not given:
-        raise ApiError(
-            "OPERATOR_SECRET_REQUIRED",
-            "The X-Operator-Secret header is required to change webhook settings.",
-            401,
-        )
-    raise ApiError("OPERATOR_SECRET_INVALID", "The operator secret is not valid.", 403)
 
 
 _KEEP = object()  # "url" omitted: keep the saved destination (e.g. only toggling enabled)
@@ -219,21 +195,12 @@ async def get_webhook_settings(request: Request) -> dict[str, Any]:
             "required": True,
             "content": {"application/json": {"schema": WebhookSettingsUpdate.model_json_schema()}},
         },
-        "parameters": [
-            {
-                "name": "X-Operator-Secret",
-                "in": "header",
-                "required": True,
-                "schema": {"type": "string", "format": "password"},
-                "description": "Operator secret (AD-29). Never stored or logged.",
-            }
-        ],
     },
     responses={
         400: {"description": "WEBHOOK_URL_INVALID, WEBHOOK_URL_UNSAFE or VALIDATION_ERROR"},
-        401: {"description": "OPERATOR_SECRET_REQUIRED"},
-        403: {"description": "OPERATOR_SECRET_INVALID"},
-        429: {"description": "Rate limited (5/min, or 5 failed secrets per 15 min)"},
+        401: {"description": "AUTH_REQUIRED"},
+        403: {"description": "WORKSPACE_OWNER_REQUIRED"},
+        429: {"description": "Rate limited (5/min)"},
     },
 )
 async def put_webhook_settings(request: Request) -> dict[str, Any]:
@@ -241,11 +208,18 @@ async def put_webhook_settings(request: Request) -> dict[str, Any]:
     allowed, retry = services.settings_put_per_ip.check(_client_ip(request))
     if not allowed:
         raise _rate_limited(retry, "Too many settings changes; try again shortly.")
-    _check_operator_secret(request, services)  # before reading the body: nothing leaks
+    principal = principal_of(request)
+    if not principal.is_owner:  # before reading the body: nothing leaks
+        raise ApiError(
+            "WORKSPACE_OWNER_REQUIRED", "Only the workspace owner can change webhook settings.", 403
+        )
     url, enabled = _parse_update(await request.body())
     if url is _KEEP:
         async with services.db.connection() as conn:
-            cur = await conn.execute("SELECT url FROM app.webhook_configs WHERE id = 1")
+            cur = await conn.execute(
+                "SELECT url FROM app.webhook_configs"
+                " WHERE workspace_id = app.current_workspace_id()"
+            )
             row = await cur.fetchone()
         url = row[0] if row else None
     elif url is not None:
@@ -256,11 +230,11 @@ async def put_webhook_settings(request: Request) -> dict[str, Any]:
 
     async with services.db.connection() as conn, conn.transaction():
         await conn.execute(
-            "INSERT INTO app.webhook_configs (id, url, enabled, updated_by_label, updated_at)"
-            " VALUES (1, %s, %s, 'operator', now()) ON CONFLICT (id) DO UPDATE SET"
+            "INSERT INTO app.webhook_configs (url, enabled, updated_by_label, updated_at)"
+            " VALUES (%s, %s, %s, now()) ON CONFLICT (workspace_id) DO UPDATE SET"
             " url = EXCLUDED.url, enabled = EXCLUDED.enabled,"
             " updated_by_label = EXCLUDED.updated_by_label, updated_at = now()",
-            (url, enabled),
+            (url, enabled, principal.email or "owner"),
         )
         await write_audit(
             conn,

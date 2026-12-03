@@ -22,19 +22,19 @@ def build_client(**settings_overrides) -> TestClient:
     app = create_app(settings)
     router = APIRouter()
 
-    @router.post("/api/_test/echo")
+    @router.post("/_test/echo")
     async def echo(body: Body) -> dict[str, str]:
         return {"name": body.name}
 
-    @router.post("/api/_test/raw")
+    @router.post("/_test/raw")
     async def raw(request: Request) -> dict[str, int]:
         return {"bytes": len(await request.body())}
 
-    @router.get("/api/_test/api-error")
+    @router.get("/_test/api-error")
     async def api_error() -> None:
         raise ApiError("REVIEW_CONFLICT", "Already reviewed.", 409, details={"lead_id": "x"})
 
-    @router.get("/api/_test/boom")
+    @router.get("/_test/boom")
     async def boom() -> None:
         raise RuntimeError("secret internal detail")
 
@@ -105,9 +105,16 @@ def test_error_body_carries_same_request_id_as_header(client):
 
 
 def test_unknown_route_is_404_envelope(client):
-    response = client.get("/api/nope")
+    response = client.get("/nope")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_unknown_api_route_requires_auth_first(client):
+    """Deny by default: an unauthenticated caller cannot even probe which /api routes exist."""
+    response = client.get("/api/nope")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "AUTH_REQUIRED"
 
 
 def test_wrong_method_is_405_envelope(client):
@@ -117,7 +124,7 @@ def test_wrong_method_is_405_envelope(client):
 
 
 def test_validation_error_is_400_not_422(client):
-    response = client.post("/api/_test/echo", json={"name": 5})
+    response = client.post("/_test/echo", json={"name": 5})
     assert response.status_code == 400
     error = response.json()["error"]
     assert error["code"] == "VALIDATION_ERROR"
@@ -126,13 +133,13 @@ def test_validation_error_is_400_not_422(client):
 
 def test_malformed_json_is_400(client):
     response = client.post(
-        "/api/_test/echo", content=b"{not json", headers={"Content-Type": "application/json"}
+        "/_test/echo", content=b"{not json", headers={"Content-Type": "application/json"}
     )
     assert response.status_code == 400
 
 
 def test_api_error_envelope(client):
-    response = client.get("/api/_test/api-error")
+    response = client.get("/_test/api-error")
     assert response.status_code == 409
     assert response.json()["error"] == {
         "code": "REVIEW_CONFLICT",
@@ -143,7 +150,7 @@ def test_api_error_envelope(client):
 
 
 def test_unhandled_exception_is_generic_500_without_internals(client):
-    response = client.get("/api/_test/boom")
+    response = client.get("/_test/boom")
     assert response.status_code == 500
     body = response.text
     assert "secret internal detail" not in body
@@ -156,11 +163,11 @@ def test_unhandled_exception_is_generic_500_without_internals(client):
 
 
 def test_body_within_limit_is_accepted(client):
-    assert client.post("/api/_test/raw", content=b"a" * 64 * 1024).status_code == 200
+    assert client.post("/_test/raw", content=b"a" * 64 * 1024).status_code == 200
 
 
 def test_declared_oversized_body_is_413(client):
-    response = client.post("/api/_test/raw", content=b"a" * (64 * 1024 + 1))
+    response = client.post("/_test/raw", content=b"a" * (64 * 1024 + 1))
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
 
@@ -170,7 +177,7 @@ def test_streamed_oversized_body_without_content_length_is_413(client):
         for _ in range(20):
             yield b"a" * 8192
 
-    response = client.post("/api/_test/raw", content=chunks())
+    response = client.post("/_test/raw", content=chunks())
     assert response.status_code == 413
 
 

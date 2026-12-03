@@ -19,6 +19,7 @@ from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from app.api.auth_middleware import principal_of
 from app.api.errors import ApiError
 from app.domain.intake import IntakeValidationError, validate_intake
 from app.jobs.handlers import record_lead_job_failure
@@ -151,7 +152,12 @@ async def ingest(request: Request) -> JSONResponse:
         "duplicate_match_reason": intake.duplicate_reason,
         "request_id": request_id,
     }
-    if result["processing_status"] not in ("COMPLETED", "FAILED") or result["status"] is None:
+    if principal_of(request).kind == "ingest_key":
+        # Tenant-bound website keys are create-only: never echo lead data (a duplicate would
+        # otherwise reveal an existing lead's extraction).
+        body = {"accepted": True, "submission_id": body["submission_id"], "request_id": request_id}
+        status_code = 202
+    elif result["processing_status"] not in ("COMPLETED", "FAILED") or result["status"] is None:
         status_code = 202
     elif intake.is_duplicate:
         status_code = 200

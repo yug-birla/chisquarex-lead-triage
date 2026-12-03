@@ -6,11 +6,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
 from app.persistence.migrate import apply_migrations, load_migrations
+from tests.auth_support import DEFAULT_WS, authed_client, create_workspace, with_workspace
 
 from .fakes import Harness, html, model_json
 
@@ -48,7 +48,8 @@ def m8_db_url(db_url):
         admin.execute("CREATE DATABASE lead_triage_m8")
     with psycopg.connect(url, autocommit=True) as conn:
         apply_migrations(conn, load_migrations())
-    return url
+    create_workspace(url, workspace_id=DEFAULT_WS)
+    return with_workspace(url, DEFAULT_WS)
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +65,7 @@ def harness():
 @pytest.fixture(scope="module")
 def client(m8_db_url, harness):
     settings = Settings(_env_file=None, database_url=m8_db_url, ingest_rate_per_minute=1000)
-    with TestClient(create_app(settings, services_factory=harness.factory())) as c:
+    with authed_client(create_app(settings, services_factory=harness.factory())) as c:
         yield c
 
 

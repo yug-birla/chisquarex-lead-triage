@@ -274,7 +274,10 @@ class WebhookDeliveryService:
                 (job.delivery_id,),
             )
             attempt_no = (await cur.fetchone())["attempt_count"]
-            await cur.execute("SELECT url, enabled FROM app.webhook_configs WHERE id = 1")
+            await cur.execute(
+                "SELECT url, enabled FROM app.webhook_configs"
+                " WHERE workspace_id = app.current_workspace_id()"
+            )
             config = await cur.fetchone() or {"url": None, "enabled": False}
         return _Reserved(
             delivery["id"],

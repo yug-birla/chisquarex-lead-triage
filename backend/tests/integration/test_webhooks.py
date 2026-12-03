@@ -21,7 +21,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg
 import pytest
 from aiohttp.abc import AbstractResolver
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.enrichment.coordinator import EnrichmentCoordinator
@@ -33,6 +32,7 @@ from app.orchestration.services import make_services
 from app.security.http_client import WEBHOOK_POLICY, SecureHttpClient
 from app.webhooks import delivery as delivery_mod
 from app.webhooks.delivery import USER_AGENT, WebhookDeliveryService
+from tests.auth_support import DEFAULT_WS, add_member, auth_headers, authed_client
 
 from .test_batches import (  # noqa: F401 - fixtures
     NORTHSTAR,
@@ -168,7 +168,8 @@ PUBLIC_DNS = StaticResolver(
 def set_config(db_url, url, enabled=True):
     with psycopg.connect(db_url, autocommit=True) as conn:
         conn.execute(
-            "UPDATE app.webhook_configs SET url = %s, enabled = %s WHERE id = 1", (url, enabled)
+            "UPDATE app.webhook_configs SET url = %s, enabled = %s WHERE workspace_id = app.current_workspace_id()",
+            (url, enabled),
         )
 
 
@@ -204,7 +205,7 @@ def make_client(db_url, harness, sender, resolver=PUBLIC_DNS, **settings):
     app = create_app(
         Settings(_env_file=None, **values), services_factory=factory(harness, sender, resolver)
     )
-    return TestClient(app)
+    return authed_client(app)
 
 
 def ingest_qualified(client, text=None):
@@ -801,9 +802,8 @@ def test_attempt_history_endpoint(db_url, harness, receiver):
 # ================================================================ settings API
 
 
-def put(client, body, secret=SECRET):
-    headers = {} if secret is None else {"X-Operator-Secret": secret}
-    return client.put("/api/settings/webhook", json=body, headers=headers)
+def put(client, body):
+    return client.put("/api/settings/webhook", json=body)
 
 
 def test_get_settings_redacts_and_reports_stats(db_url, harness, receiver):
@@ -818,30 +818,24 @@ def test_get_settings_redacts_and_reports_stats(db_url, harness, receiver):
     assert {"pending", "delivered", "failed", "total", "attempts"} <= set(data["recent_deliveries"])
 
 
-def test_put_requires_a_valid_operator_secret(db_url, harness, receiver):
+def test_put_requires_workspace_owner(db_url, harness, receiver):
+    """M15: webhook settings are per workspace; only its owner may change them."""
+    member = uuid.uuid4()
+    add_member(db_url, DEFAULT_WS, member, role="member")
     good = {"url": "https://webhook.site/abc-1234", "enabled": True}
     with make_client(db_url, harness, local_sender(receiver.port)) as client:
-        missing = put(client, good, secret=None)
-        wrong = put(client, good, secret="not-the-secret")
-        empty = put(client, good, secret="")
-    assert (missing.status_code, missing.json()["error"]["code"]) == (
-        401,
-        "OPERATOR_SECRET_REQUIRED",
+        as_member = client.put(
+            "/api/settings/webhook", json=good, headers=auth_headers(member, "m@example.test")
+        )
+        anonymous = client.put("/api/settings/webhook", json=good, headers={"Authorization": ""})
+        member_can_read = client.get("/api/settings/webhook", headers=auth_headers(member))
+    assert (as_member.status_code, as_member.json()["error"]["code"]) == (
+        403,
+        "WORKSPACE_OWNER_REQUIRED",
     )
-    assert (wrong.status_code, wrong.json()["error"]["code"]) == (403, "OPERATOR_SECRET_INVALID")
-    assert empty.status_code == 401
+    assert anonymous.status_code == 401
+    assert member_can_read.status_code == 200
     assert query(db_url, "SELECT url FROM app.webhook_configs")[0][0] is None
-
-
-def test_failed_secrets_are_throttled(db_url, harness, receiver):
-    good = {"url": "https://webhook.site/abc-1234", "enabled": True}
-    with make_client(
-        db_url, harness, local_sender(receiver.port), webhook_settings_per_minute=100
-    ) as client:
-        codes = [put(client, good, secret=f"wrong-{i}").status_code for i in range(6)]
-        after = put(client, good)  # even the right secret waits out the lockout
-    assert codes == [403] * 5 + [429]
-    assert after.status_code == 429 and "retry-after" in after.headers
 
 
 def test_put_rate_limit(db_url, harness, receiver):
@@ -924,32 +918,22 @@ def test_put_without_url_keeps_the_saved_destination(db_url, harness, receiver):
     ]
 
 
-def test_put_without_server_secret_is_unavailable(db_url, harness, receiver):
-    with make_client(db_url, harness, local_sender(receiver.port), operator_secret=None) as client:
-        r = put(client, {"url": "https://webhook.site/x", "enabled": True})
-    assert r.status_code == 503
-
-
-def test_operator_secret_never_reaches_db_logs_or_responses(db_url, harness, receiver, caplog):
+def test_access_token_never_reaches_db_logs_or_responses(db_url, harness, receiver, caplog):
     caplog.set_level(logging.DEBUG)
+    token = auth_headers()["Authorization"].split(" ", 1)[1]
     with make_client(db_url, harness, local_sender(receiver.port)) as client:
         ok = put(client, {"url": "https://webhook.site/abc-1234", "enabled": True})
-        bad = put(
-            client,
-            {"url": "https://webhook.site/abc-1234", "enabled": True},
-            secret=SECRET + "-wrong",
-        )
         got = client.get("/api/settings/webhook")
-    assert ok.status_code == 200 and bad.status_code == 403
-    for response in (ok, bad, got):
-        assert SECRET not in response.text
-    assert SECRET not in caplog.text
+    assert ok.status_code == 200
+    for response in (ok, got):
+        assert token not in response.text
+    assert token not in caplog.text
     with psycopg.connect(db_url) as conn:
         for table in ("webhook_configs", "audit_events", "webhook_attempts", "job_queue"):
             dump = conn.execute(
                 f"SELECT coalesce(string_agg(t::text, ''), '') FROM app.{table} t"
             ).fetchone()[0]
-            assert SECRET not in dump, table
+            assert token not in dump, table
 
 
 # ================================================================ M11/M10 regression

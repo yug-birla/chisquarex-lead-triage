@@ -22,6 +22,7 @@ def prod(**overrides):
         "database_url": POOLER,
         "operator_secret": SECRET,
         "frontend_origin": "https://leads.example.pages.dev",
+        "supabase_url": "https://ref.supabase.co",
     } | overrides
     return Settings(_env_file=None, **values)
 

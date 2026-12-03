@@ -25,6 +25,13 @@ from app.config import Settings
 from app.main import create_app
 from app.orchestration.batch_stream import StreamConfig, parse_cursor, stream_batch_events
 from app.persistence.db import Database
+from tests.auth_support import (
+    DEFAULT_SCOPE,
+    DEFAULT_USER,
+    DEFAULT_WS,
+    TEST_VERIFIER,
+    auth_headers,
+)
 
 from .test_batches import (  # noqa: F401 - fixtures
     BILLING,
@@ -86,7 +93,8 @@ class LiveServer:
     def __init__(self, db_url, harness, **settings):
         values = {"database_url": db_url, "batch_uploads_per_window": 1000, **FAST} | settings
         self.app = create_app(Settings(_env_file=None, **values),
-                              services_factory=harness.factory())  # fmt: skip
+                              services_factory=harness.factory(),
+                              auth_verifier=TEST_VERIFIER)  # fmt: skip
         self.port = free_port()
         self.server = uvicorn.Server(uvicorn.Config(
             self.app, host="127.0.0.1", port=self.port, log_level="warning", lifespan="on"))  # fmt: skip
@@ -117,7 +125,11 @@ class LiveServer:
         self.thread.join(timeout=15)
 
     def upload(self, data: bytes, filename="leads.csv") -> dict:
-        r = httpx.post(f"{self.url}/api/batches", files={"file": (filename, data, "text/csv")})
+        r = httpx.post(
+            f"{self.url}/api/batches",
+            files={"file": (filename, data, "text/csv")},
+            headers=auth_headers(),
+        )
         assert r.status_code in (202, 400), r.text
         return r.json()
 
@@ -129,6 +141,13 @@ class LiveServer:
 async def read_stream(url: str, *, last_event_id=None, query="", stop_after=None, timeout=30):
     """Read one SSE connection to its end (or until ``stop_after`` events, then disconnect)."""
     headers = {"Accept": "text/event-stream"}
+    # M15: EventSource cannot send Authorization, so the browser first obtains a short-lived
+    # stream ticket (authenticated) and passes it in the query string, as done here.
+    base = url.rsplit("/events", 1)[0]
+    async with httpx.AsyncClient(timeout=timeout) as tc:
+        t = await tc.post(f"{base}/stream-ticket", headers=auth_headers())
+    assert t.status_code == 200, t.text
+    query = (query + "&" if query else "?") + "ticket=" + t.json()["ticket"]
     if last_event_id is not None:
         headers["Last-Event-ID"] = str(last_event_id)
     buf = ""
@@ -183,7 +202,7 @@ async def test_initial_connection_sends_retry_and_snapshot(db_url, harness):
         body = srv.upload(data, "snap.csv")
         bid = body["batch_id"]
         text = await read_stream(f"{srv.url}/api/batches/{bid}/events")
-        detail = httpx.get(f"{srv.url}/api/batches/{bid}").json()
+        detail = httpx.get(f"{srv.url}/api/batches/{bid}", headers=auth_headers()).json()
     assert text.startswith("retry: 3000\n\n")
     events, _ = parse_sse(text)
     snap = events[0]
@@ -219,9 +238,13 @@ async def test_initial_connection_sends_retry_and_snapshot(db_url, harness):
 
 async def test_unknown_or_malformed_batch_is_404(db_url, harness):
     with LiveServer(db_url, harness) as srv:
-        assert httpx.get(f"{srv.url}/api/batches/{uuid.uuid4()}/events").status_code == 404
-        r = httpx.get(f"{srv.url}/api/batches/not-a-uuid/events")
+        h = auth_headers()
+        unknown = httpx.post(f"{srv.url}/api/batches/{uuid.uuid4()}/stream-ticket", headers=h)
+        assert unknown.status_code == 404  # no ticket for a batch the workspace cannot see
+        r = httpx.get(f"{srv.url}/api/batches/not-a-uuid/events", headers=h)
         assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+        # Without a ticket the stream is refused before any database work.
+        assert httpx.get(f"{srv.url}/api/batches/{uuid.uuid4()}/events").status_code == 401
         assert srv.slots_active() == 0
 
 
@@ -460,16 +483,17 @@ async def test_concurrent_stream_limit_per_ip(db_url, harness):
     with LiveServer(db_url, harness, sse_max_streams_per_ip=2, sse_max_lifetime_s=1.5) as srv:
         bid = srv.upload(csv_bytes(rows(1, t)))["batch_id"]
         url = f"{srv.url}/api/batches/{bid}/events"
+        third = httpx.post(f"{srv.url}/api/batches/{bid}/stream-ticket", headers=auth_headers())
         held = [asyncio.create_task(read_stream(url)) for _ in range(2)]
         for _ in range(100):
             if srv.slots_active() == 2:
                 break
             await asyncio.sleep(0.02)
-        r = httpx.get(url)
+        r = httpx.get(url, params={"ticket": third.json()["ticket"]})
         assert r.status_code == 429 and r.headers["retry-after"] == "5"
         await asyncio.gather(*held)
         assert srv.slots_active() == 0
-        assert httpx.get(f"{srv.url}/api/batches/{bid}").status_code == 200
+        assert httpx.get(f"{srv.url}/api/batches/{bid}", headers=auth_headers()).status_code == 200
 
 
 # ---------------------------------------------------------------- connection discipline
@@ -479,13 +503,19 @@ async def test_no_database_connection_is_held_while_sleeping(db_url, harness):
     t = tag()
     with make_client(db_url, harness) as client:
         bid = upload(client, csv_bytes(rows(1, t))).json()["batch_id"]
-    database = Database(db_url, max_size=2)
+    database = Database(db_url, default_scope=DEFAULT_SCOPE, max_size=2)
     await database.open()
     await database.pool.wait()
     in_use_while_sleeping = []
 
     async def sleep(_):
-        stats = database.pool.get_stats()
+        # M15: a returned connection first has its tenant context cleared by the pool's reset
+        # callback (one round-trip); let that finish before sampling.
+        for _ in range(50):
+            stats = database.pool.get_stats()
+            if stats["pool_size"] == stats["pool_available"]:
+                break
+            await asyncio.sleep(0.005)
         in_use_while_sleeping.append(stats["pool_size"] - stats["pool_available"])
         await asyncio.sleep(0)
 
@@ -512,7 +542,8 @@ async def _asgi_stream(app, bid, *, send, receive):
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
         "scheme": "http", "path": f"/api/batches/{bid}/events", "raw_path": b"",
-        "query_string": b"", "root_path": "", "client": ("10.9.9.9", 5555),
+        "query_string": b"ticket=" + app.state.stream_tickets.issue(bid, DEFAULT_WS, DEFAULT_USER).encode(),
+        "root_path": "", "client": ("10.9.9.9", 5555),
         "server": ("test", 80), "headers": [(b"accept", b"text/event-stream")],
     }  # fmt: skip
     await app(scope, receive, send)
@@ -521,7 +552,8 @@ async def _asgi_stream(app, bid, *, send, receive):
 @pytest.fixture
 async def asgi_app(db_url, harness):
     app = create_app(Settings(_env_file=None, database_url=db_url, batch_uploads_per_window=1000,
-                              **FAST), services_factory=harness.factory())  # fmt: skip
+                              **FAST), services_factory=harness.factory(),
+                     auth_verifier=TEST_VERIFIER)  # fmt: skip
     async with app.router.lifespan_context(app):
         yield app
 
@@ -533,7 +565,9 @@ def _active(app) -> int:
 
 async def _new_batch(app) -> str:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://t", headers=auth_headers()
+    ) as client:
         r = await client.post("/api/batches", files={"file": ("l.csv", csv_bytes(rows(1, tag())),
                                                                "text/csv")})  # fmt: skip
     assert r.status_code == 202, r.text

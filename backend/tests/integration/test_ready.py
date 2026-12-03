@@ -6,12 +6,13 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from tests.auth_support import authed_client
 
 pytestmark = pytest.mark.integration
 
 
 def client_for(url: str) -> TestClient:
-    return TestClient(create_app(Settings(_env_file=None, database_url=url, ready_timeout_s=3)))
+    return authed_client(create_app(Settings(_env_file=None, database_url=url, ready_timeout_s=3)))
 
 
 def test_ready_with_migrated_database(db_url):
