@@ -34,19 +34,27 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # Environment contract: backend/app/config.py (Settings). Only names the code reads are
+    # mapped; a secret that does not exist arrives as "" and is treated as unset by Settings.
     env:
       APP_ENV: prod
       APP_ROLE: worker
       LOG_LEVEL: INFO
+      # Required: runtime login on the Supavisor session pooler (app_runtime.<ref>, port 5432).
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       # Restricted login inheriting app_backend; the worker exits 3 on any other identity.
       DB_RUNTIME_ROLE: app_runtime
-      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-      GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+      # Gemini: one credential per Google Cloud project (PC-04). Only key 1 is mapped. A second
+      # key is used ONLY if it belongs to a separately entitled project: then map
+      # GEMINI_API_KEY_2 here AND set GEMINI_MULTI_PROJECT_KEYS: "true". Never rotate keys of
+      # one project to get around a shared quota.
+      GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+      # Groq limits are per organization: one key (numbered GROQ keys are not read by the app).
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      GROQ_MODEL: ${{ secrets.GROQ_MODEL }}
       DNS_NAMESERVERS: "1.1.1.1,8.8.8.8"
       WORKER_MAX_RUNTIME_S: "600"
+      # GEMINI_MODEL / GROQ_MODEL are deliberately NOT set here: the verified code defaults
+      # (gemini-3.5-flash-lite, openai/gpt-oss-120b) apply. See "Optional model overrides".
     steps:
       - name: Check configuration
         id: config
@@ -58,6 +66,18 @@ jobs:
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Optional model overrides
+        if: steps.config.outputs.configured == 'true'
+        working-directory: ${{ github.workspace }}
+        # Non-secret repository *variables* (Settings > Variables), exported only when set,
+        # so an absent variable never overrides a working default with an empty value.
+        env:
+          GEMINI_MODEL_OVERRIDE: ${{ vars.GEMINI_MODEL }}
+          GROQ_MODEL_OVERRIDE: ${{ vars.GROQ_MODEL }}
+        run: |
+          if [ -n "$GEMINI_MODEL_OVERRIDE" ]; then echo "GEMINI_MODEL=$GEMINI_MODEL_OVERRIDE" >> "$GITHUB_ENV"; fi
+          if [ -n "$GROQ_MODEL_OVERRIDE" ]; then echo "GROQ_MODEL=$GROQ_MODEL_OVERRIDE" >> "$GITHUB_ENV"; fi
+          echo "gemini model: ${GEMINI_MODEL_OVERRIDE:-default}; groq model: ${GROQ_MODEL_OVERRIDE:-default}"
       - uses: actions/checkout@v4
         if: steps.config.outputs.configured == 'true'
         with:

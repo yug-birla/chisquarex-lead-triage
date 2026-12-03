@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.persistence.dburl import validate_database_url
@@ -135,6 +135,27 @@ class Settings(BaseSettings):
     # Request limits (plan §5.7, §5.2).
     max_json_body_bytes: int = 64 * 1024
     max_upload_bytes: int = 1024 * 1024
+
+    @field_validator("gemini_model", "groq_model", "groq_reasoning_effort", mode="before")
+    @classmethod
+    def _blank_model_means_default(cls, value, info):
+        # CI systems pass a missing secret/variable as "", which must not disable a provider
+        # or override the verified default model (M14.1 worker-config alignment).
+        if isinstance(value, str) and not value.strip():
+            return cls.model_fields[info.field_name].default
+        return value
+
+    @field_validator(
+        "gemini_api_keys", "gemini_api_key_1", "gemini_api_key_2", "gemini_api_key_3",
+        "groq_api_key", "database_url", "operator_secret", "github_dispatch_token",
+        "db_runtime_role", mode="before",
+    )  # fmt: skip
+    @classmethod
+    def _blank_means_unset(cls, value):
+        # An empty GEMINI_API_KEYS would otherwise shadow GEMINI_API_KEY_1.._3.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @model_validator(mode="after")
     def _validate(self) -> Settings:

@@ -251,3 +251,34 @@ def test_append_only_tables_reject_update_and_delete_as_runtime_login(runtime_ur
         ):
             with pytest.raises(errors.InsufficientPrivilege):
                 conn.execute(statement.format(t=sql.Identifier(table), c=sql.Identifier(column)))
+
+
+async def test_worker_entrypoint_exits_3_for_wrong_role(db_url, monkeypatch):
+    """The real ``main_async`` refuses to start before building providers or claiming jobs."""
+    from app.jobs import worker as worker_mod
+
+    monkeypatch.setenv("DATABASE_URL", db_url)  # migration owner, not the runtime login
+    monkeypatch.setenv("DB_RUNTIME_ROLE", RUNTIME)
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("DB_CONNECT_TIMEOUT_S", "1")
+    built = []
+    monkeypatch.setattr(
+        "app.orchestration.services.build_production_orchestrator",
+        lambda *a, **k: built.append(1),
+    )
+    assert await worker_mod.main_async(max_runtime_s=5) == 3
+    assert built == []
+
+
+async def test_worker_entrypoint_starts_as_runtime_role(runtime_url, monkeypatch, isolate_queue):
+    from app.jobs import worker as worker_mod
+
+    monkeypatch.setenv("DATABASE_URL", runtime_url)
+    monkeypatch.setenv("DB_RUNTIME_ROLE", RUNTIME)
+    monkeypatch.setenv("APP_ENV", "test")
+    for name in ("GEMINI_API_KEYS", "GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GROQ_API_KEY"):
+        monkeypatch.setenv(name, "")  # no external LLM calls from a test
+    monkeypatch.setenv("WORKER_IDLE_EXIT_S", "0.5")
+    monkeypatch.setenv("WORKER_DRAIN_RESERVE_S", "1")
+    monkeypatch.setenv("WORKER_POLL_INTERVAL_S", "0.1")
+    assert await worker_mod.main_async(max_runtime_s=10) == 0

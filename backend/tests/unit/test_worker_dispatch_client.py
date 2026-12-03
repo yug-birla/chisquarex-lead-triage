@@ -103,7 +103,9 @@ def test_workflow_limits_and_permissions(workflow):
 
 def test_workflow_secrets_come_only_from_github_secrets(workflow):
     (job,) = workflow["jobs"].values()
-    for name in ("DATABASE_URL", "GEMINI_API_KEYS", "GROQ_API_KEY"):
+    # M14.1: the names Settings actually reads (GEMINI_API_KEYS is not a configured secret and
+    # an empty value would have shadowed GEMINI_API_KEY_1).
+    for name in ("DATABASE_URL", "GEMINI_API_KEY_1", "GROQ_API_KEY"):
         assert job["env"][name] == f"${{{{ secrets.{name} }}}}"
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "GITHUB_DISPATCH_TOKEN" not in text  # the worker never needs the dispatch token
